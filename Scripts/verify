@@ -7,7 +7,8 @@
                                if the battery is charging above 80%, then puts the limit back
 
 The app runs press the menu bar item and open the dashboard window for a few seconds.
-Every file the app saves during the checks goes to a temporary folder, not to your real settings.
+Settings, schedules and history the app saves during the checks go to a temporary folder. Two things
+still go to the app's own macOS preferences: where its menu bar item sits and where its window was.
 Exit code is 0 only when no check fails.
 """
 import json
@@ -28,7 +29,8 @@ BINARY = APP / "Contents" / "MacOS" / "BatteryMonitor"
 RESULT = ROOT / "build" / "verify-result.json"
 LIVE_LIMIT = "--live-limit" in sys.argv
 HOME = Path(tempfile.mkdtemp(prefix="battery-monitor-verify-"))
-ENV = dict(os.environ, BATTERY_MONITOR_HOME=str(HOME))
+# The app normally refuses to run twice. The test runs are allowed to, so they do not disturb a copy in use.
+ENV = dict(os.environ, BATTERY_MONITOR_HOME=str(HOME), BATTERY_MONITOR_ALLOW_SECOND_INSTANCE="1")
 
 checks = []
 
@@ -94,6 +96,46 @@ def image_stats(path):
     return width, abs(height), len(colours)
 
 
+def pixels(path):
+    """Rows of (red, green, blue) for a PNG, top row first."""
+    bmp = HOME / (Path(path).stem + "-px.bmp")
+    subprocess.run(["sips", "-s", "format", "bmp", str(path), "--out", str(bmp)], capture_output=True)
+    data = bmp.read_bytes()
+    offset, width, height, bits = struct.unpack_from("<I", data, 10)[0], *struct.unpack_from("<ii", data, 18), struct.unpack_from("<H", data, 28)[0]
+    step = bits // 8
+    row = (width * step + 3) & ~3
+    rows = []
+    for y in range(abs(height)):
+        base = offset + y * row
+        rows.append([(data[base + x * step + 2], data[base + x * step + 1], data[base + x * step]) for x in range(width)])
+    return rows if height < 0 else rows[::-1]
+
+
+def stream_runs(path):
+    """Coloured bands down one column of a flow frame, away from the labels: a list of (colour, thickness in pixels)."""
+    rows = pixels(path)
+    x = int(len(rows[0]) * 0.30)
+    runs, current, length = [], None, 0
+    for row in rows:
+        r, g, b = row[x]
+        colour = None
+        if max(r, g, b) - min(r, g, b) > 40:
+            colour = "green" if g >= b else "blue"
+        if colour == current:
+            length += 1
+        else:
+            if current and length >= 3:
+                runs.append((current, length))
+            current, length = colour, 1
+    if current and length >= 3:
+        runs.append((current, length))
+    return runs
+
+
+def near(rows, target, distance=36):
+    return sum(1 for row in rows[::2] for p in row[::2] if abs(p[0] - target[0]) + abs(p[1] - target[1]) + abs(p[2] - target[2]) <= distance)
+
+
 def events(trace):
     return [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
 
@@ -115,7 +157,7 @@ record("build", build.returncode == 0 and not noise, "release build, no warnings
 # 2. Unit tests
 tests = run(["swift", "test"])
 summary = re.findall(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)", tests.stdout + tests.stderr)
-record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 79,
+record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 88,
        f"{summary[-1][0]} tests {summary[-1][1]}" if summary else "no test summary found")
 
 # 3. App bundle
@@ -124,6 +166,12 @@ info = plistlib.loads((APP / "Contents" / "Info.plist").read_bytes()) if (APP / 
 leftovers = [p.name for p in (ROOT / "build").glob("old-*.app")] + [p.name for p in (ROOT / "build").glob("stage-*.app")]
 record("bundle", bundle.returncode == 0 and BINARY.exists() and info.get("LSUIElement") is True and not leftovers,
        f"{APP.name} {info.get('CFBundleShortVersionString')}, LSUIElement={info.get('LSUIElement')}, leftovers={leftovers}")
+metadata = APP / "Contents" / "Resources" / "Metadata.appintents" / "extract.actionsdata"
+wanted = {"SetChargeLimitIntent", "GetChargeLimitIntent", "StartTopUpIntent", "StopTopUpIntent", "GetBatteryPercentageIntent",
+          "GetBatteryTemperatureIntent", "GetBatteryStateIntent", "KeepAwakeIntent"}
+found = set(json.loads(metadata.read_text()).get("actions", {})) if metadata.exists() else set()
+record("Shortcuts actions are in the app", found == wanted,
+       f"{len(found)} actions in the app's Shortcuts metadata: {sorted(found)}" if found else "the built app has no Shortcuts metadata")
 tool = ROOT / "build" / "statusitem"
 compiled = run(["swiftc", "-O", "Scripts/statusitem.swift", "-o", str(tool)])
 
@@ -145,7 +193,7 @@ else:
            f"app {mine['designCapacityMAh']}, ioreg {data['DesignCapacity']} mAh")
     record("max capacity vs ioreg", abs(mine["maxCapacityMAh"] - data["AppleRawMaxCapacity"]) <= 5,
            f"app {mine['maxCapacityMAh']}, ioreg {data['AppleRawMaxCapacity']} mAh")
-    record("current capacity vs ioreg", abs(mine["currentCapacityMAh"] - data["AppleRawCurrentCapacity"]) <= 60,
+    record("current capacity vs ioreg", abs(mine["currentCapacityMAh"] - data["AppleRawCurrentCapacity"]) <= 40,
            f"app {mine['currentCapacityMAh']}, ioreg {data['AppleRawCurrentCapacity']} mAh")
     health = re.search(r"Maximum Capacity:\s*(\d+)%", profiler)
     if health:
@@ -156,7 +204,7 @@ else:
     measured = data["AppleRawMaxCapacity"] * 100 // data["DesignCapacity"]
     record("measured capacity vs ioreg", abs(mine["measuredCapacityPercent"] - measured) <= 1,
            f"app {mine['measuredCapacityPercent']}%, ioreg {data['AppleRawMaxCapacity']} of {data['DesignCapacity']} mAh = {measured}%")
-    record("voltage vs ioreg", abs(mine["voltageMV"] - reg["Voltage"]) <= 80, f"app {mine['voltageMV']}, ioreg {reg['Voltage']} mV")
+    record("voltage vs ioreg", abs(mine["voltageMV"] - reg["Voltage"]) <= 60, f"app {mine['voltageMV']}, ioreg {reg['Voltage']} mV")
     record("plug and charging state vs ioreg",
            mine["externalConnected"] == reg["ExternalConnected"] and mine["isCharging"] == reg["IsCharging"],
            f"app plugged={mine['externalConnected']} charging={mine['isCharging']}, "
@@ -173,75 +221,133 @@ else:
     record("temperature: second sensor agrees", smc is not None and pack is not None and abs(smc - pack) <= 4,
            f"SMC cell sensor {smc} °C, battery pack {pack} °C")
 
-    # The flow is built from the registry values in the same reading, so it must agree with them exactly.
-    flow = mine["flow"]
-    plugged = mine["externalConnected"]
-    adapter = (mine.get("systemPowerInMW") or 0) / 1000 if plugged else 0.0
-    battery = mine["voltageMV"] * mine["amperageMA"] / 1_000_000
-    if adapter < 1.5:
-        mode, mac = "onBattery", max(0.0, -battery)
-    elif battery >= 1.5:
-        mode, mac = "charging", adapter - battery
-    elif battery <= -1.5:
-        mode, mac = "chargerTooWeak", adapter - battery
+    # The flow against ioreg's power telemetry, within 0.5 W. macOS refreshes these numbers every so often,
+    # so the app and ioreg are read back to back until both reads fall inside the same refresh.
+    def telemetry():
+        t = ioreg().get("PowerTelemetryData", {})
+        signed = lambda v: v - 2 ** 64 if v >= 2 ** 63 else v
+        return {k: signed(t.get(k, 0)) / 1000 for k in ("SystemPowerIn", "SystemLoad", "BatteryPower")}
+
+    matched = None
+    for attempt in range(8):
+        before, shot, after = telemetry(), dump(), telemetry()
+        if shot and before == after:
+            matched = (shot["flow"], before, shot["externalConnected"])
+            break
+        time.sleep(2)
+    if matched is None:
+        record("flow vs ioreg within 0.5 W", False, "could not get the app and ioreg inside the same refresh in 8 tries")
     else:
-        mode, mac = "holding", adapter
-    record("flow numbers vs the same reading",
-           abs(flow["adapterW"] - adapter) <= 0.02 and abs(flow["batteryW"] - battery) <= 0.02 and abs(flow["macW"] - mac) <= 0.02 and flow["mode"] == mode,
-           f"app {flow['mode']} adapter {flow['adapterW']} battery {flow['batteryW']} Mac {flow['macW']} W; "
-           f"from the registry values {mode} {adapter:.2f} {battery:.2f} {mac:.2f} W")
-    into_mac = sum(s["watts"] for s in flow["streams"] if s["to"] == "mac")
-    out_of_adapter = sum(s["watts"] for s in flow["streams"] if s["from"] == "adapter")
-    record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (not plugged or adapter < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= 0.02),
-           f"streams into the Mac {into_mac:.2f} W, out of the adapter {out_of_adapter:.2f} W")
-    # A separate ioreg read a moment later can differ by several watts, so this only catches a wrong unit or sign.
-    load = ioreg().get("PowerTelemetryData", {}).get("SystemLoad", 0) / 1000
-    record("flow vs a second ioreg read", abs(flow["macW"] - load) <= max(8, 0.3 * load),
-           f"app says the Mac uses {flow['macW']} W, ioreg SystemLoad a moment later {load:.1f} W")
+        flow, t, plugged = matched
+        adapter = t["SystemPowerIn"] if plugged else 0.0
+        worst = max(abs(flow["adapterW"] - adapter), abs(flow["batteryW"] - t["BatteryPower"]), abs(flow["macW"] - t["SystemLoad"]))
+        record("flow vs ioreg within 0.5 W", worst <= 0.5,
+               f"app: adapter {flow['adapterW']} battery {flow['batteryW']} Mac {flow['macW']} W; "
+               f"ioreg: SystemPowerIn {adapter:.2f} BatteryPower {t['BatteryPower']:.2f} SystemLoad {t['SystemLoad']:.2f} W; largest gap {worst:.2f} W")
+        into_mac = sum(st["watts"] for st in flow["streams"] if st["to"] == "mac")
+        out_of_adapter = sum(st["watts"] for st in flow["streams"] if st["from"] == "adapter")
+        record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (flow["adapterW"] < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= 0.02),
+               f"streams into the Mac {into_mac:.2f} W against {flow['macW']} W, out of the adapter {out_of_adapter:.2f} W against {flow['adapterW']} W")
     limit = mine.get("limit") or {}
     record("charge limit readable", limit.get("supported") is True and 100 in limit.get("options", []),
            f"limit {limit.get('limit')}, options {limit.get('options')}")
 
 if BINARY.exists():
-    # 5. The flow drawing: right shape in each state, moving when motion is on, still when it is off
+    # 5. The flow drawing: right streams for each state, thickness in proportion to watts, moving only with motion on
     frames = HOME / "frames"
-    first = run([str(BINARY), "--flow-frames", str(frames)])
+    fixtures = ROOT / "Tests" / "BatteryKitTests" / "Fixtures"
+    first = run([str(BINARY), "--flow-frames", str(frames), "--fixtures", str(fixtures)])
     again = HOME / "frames-again"
-    run([str(BINARY), "--flow-frames", str(again)])
-    described = dict(re.findall(r"^(\w+): (\w+) ", first.stdout, re.M))
-    record("flow states", described == {"charging": "charging", "holding": "holding", "battery": "onBattery", "weak": "chargerTooWeak"},
-           f"{described}")
+    run([str(BINARY), "--flow-frames", str(again), "--fixtures", str(fixtures)])
+
+    def expected(name):
+        """The streams a saved capture should give, worked out here from the capture, not by the app."""
+        d = plistlib.loads((fixtures / f"{name}.plist").read_bytes())
+        t = d["PowerTelemetryData"]
+        adapter = t["SystemPowerIn"] / 1000 if d["ExternalConnected"] else 0.0
+        battery = t["BatteryPower"] / 1000
+        if adapter < 1.5:
+            return "onBattery", {"battery>mac": -battery}
+        if battery >= 1.5:
+            return "charging", {"adapter>battery": battery, "adapter>mac": adapter - battery}
+        if battery <= -1.5:
+            return "chargerTooWeak", {"adapter>mac": adapter, "battery>mac": -battery}
+        return "holding", {"adapter>mac": adapter}
+
+    wanted_states = {"charging": expected("charging"), "holding": expected("full"), "battery": expected("discharging"),
+                     "weak": ("chargerTooWeak", {"adapter>mac": 29.6, "battery>mac": 8.2})}
+    printed = {}
+    for line in first.stdout.splitlines():
+        m = re.match(r"(\w+): (\w+) (.*)", line)
+        if m:
+            printed[m.group(1)] = (m.group(2), {k: float(v) for k, v in (part.split("=") for part in m.group(3).split())})
+    wrong = [f"{name}: app {printed.get(name)}, expected {want}" for name, want in wanted_states.items()
+             if name not in printed or printed[name][0] != want[0] or printed[name][1].keys() != want[1].keys()
+             or any(abs(printed[name][1][k] - v) > 0.002 for k, v in want[1].items())]
+    record("flow states from the saved captures", not wrong,
+           "; ".join(wrong) or "charging, holding and on battery match the three real captures; charger too weak uses made-up numbers, since no capture of it exists")
+
+    # Measure the streams in the motion-off pictures: how many, which colour, and how thick.
+    colour_of = {"adapter>battery": "green", "adapter>mac": "blue", "battery>mac": "blue"}
+    order = ["adapter>battery", "adapter>mac", "battery>mac"]
+    wrong, notes = [], []
+    for name, (mode, streams) in wanted_states.items():
+        still = frames / f"{name}-still.png"
+        if not still.exists():
+            wrong.append(f"{name}: no picture")
+            continue
+        runs = stream_runs(still)
+        total = max(sum(streams.values()), 90.0)
+        want = [(colour_of[k], streams[k] / total * 98 * 2) for k in order if k in streams]   # 98 points of height stand for 90 W, at 2 pixels a point
+        notes.append(f"{name} {[n for _, n in runs]} px drawn, {[round(w) for _, w in want]} px expected")
+        if [c for c, _ in runs] != [c for c, _ in want] or any(abs(n - w) > 4 for (_, n), (_, w) in zip(runs, want)):
+            wrong.append(f"{name}: drew {runs}, expected {[(c, round(w, 1)) for c, w in want]}")
+    record("stream thickness is proportional to watts in the drawing", not wrong, "; ".join(wrong) or "; ".join(notes))
+
     problems = []
     for state in ["charging", "holding", "battery", "weak"]:
-        a, b, still = (frames / f"{state}-{s}.png" for s in ["a", "b", "still"])
-        if not (a.exists() and b.exists() and still.exists()):
+        a_frame, b_frame, still = (frames / f"{state}-{suffix}.png" for suffix in ["a", "b", "still"])
+        if not (a_frame.exists() and b_frame.exists() and still.exists()):
             problems.append(f"{state}: frames missing")
             continue
-        width, height, colours = image_stats(a)
-        if colours < 100:
-            problems.append(f"{state}: only {colours} colours, looks blank")
-        if a.read_bytes() == b.read_bytes():
+        if a_frame.read_bytes() == b_frame.read_bytes():
             problems.append(f"{state}: two moments of the animation are identical")
-        if still.read_bytes() in (a.read_bytes(), b.read_bytes()):
+        if still.read_bytes() in (a_frame.read_bytes(), b_frame.read_bytes()):
             problems.append(f"{state}: the motion-off frame still shows motion")
         if still.read_bytes() != (again / f"{state}-still.png").read_bytes():
             problems.append(f"{state}: the motion-off frame changes between runs")
     record("flow animates, and is still with motion off", not problems,
            "; ".join(problems) or "in all four states the two animation frames differ, and the motion-off frame is the same every time")
 
-    # 6. Panel and dashboard images have the right size and real content
+    # 6. Panel and dashboard pictures: right size, and the charts drawn from three hours of made-up history
+    started_at = time.time()
+    (HOME / "history.jsonl").write_text("".join(json.dumps({
+        "t": started_at - (180 - i) * 60, "pct": 40 + i // 4, "watts": 30 if i % 40 < 30 else -12, "tempC": 31 + (i % 30) / 10,
+        "charging": i % 40 < 30, "plugged": True}) + "\n" for i in range(180)))
     for name, extra, expected_width in [("panel", [], 680), ("dashboard", ["--dashboard"], 1640)]:
         image = ROOT / "build" / f"{name}.png"
         shot = run([str(BINARY), "--snapshot", str(image)] + extra)
         width, height, colours = image_stats(image) if image.exists() else (0, 0, 0)
-        record(f"{name} draws", shot.returncode == 0 and width == expected_width and height >= 400 and colours >= 150,
-               f"build/{name}.png {width} x {height} pixels, {colours} colours")
+        ok = shot.returncode == 0 and width == expected_width and height >= 400 and colours >= 150
+        detail = f"build/{name}.png {width} x {height} pixels, {colours} colours"
+        if name == "dashboard" and ok:
+            rows = pixels(image)
+            lines = {"charge line (green)": near(rows, (64, 194, 117)), "power line (amber)": near(rows, (245, 173, 46)),
+                     "temperature line (orange)": near(rows, (255, 149, 0))}
+            ok = all(count >= 150 for count in lines.values())
+            detail += f"; chart pixels found: {lines}"
+        record(f"{name} draws", ok, detail)
+    (HOME / "history.jsonl").unlink()
 
     # 7. Run the real app for two minutes, with saved settings, a due task and a one-minute keep awake
     now = time.time()
     due = time.localtime(now - 120)
     current_limit = (mine or {}).get("limit", {}).get("limit", 100)
-    (HOME / "settings.json").write_text(json.dumps({"menuBarShowsPercent": True, "menuBarShowsPower": True}))
+    # Change a setting the way the window's controls do, then start the app: the change has to survive into a new process.
+    set_power = run([str(BINARY), "--setting", "menu-bar-power", "on"])
+    saved_settings = json.loads((HOME / "settings.json").read_text()) if (HOME / "settings.json").exists() else {}
+    record("a changed setting is saved", set_power.returncode == 0 and saved_settings.get("menuBarShowsPower") is True
+           and saved_settings.get("menuBarShowsPercent") is True, f"settings file now has menuBarShowsPower={saved_settings.get('menuBarShowsPower')}")
     (HOME / "state.json").write_text(json.dumps({"tasks": [{
         "id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "action": {"setLimit": {"_0": current_limit}}, "repeats": {"daily": {}},
         "hour": due.tm_hour, "minute": due.tm_min, "enabled": True, "createdAt": now - 600}]}))
@@ -264,12 +370,13 @@ if BINARY.exists():
             items = outside["menuBarItems"]
             title = items[0]["title"] if items else ""
             percent = f"{ioreg()['CurrentCapacity']}%"
-            on_screen = bool(items) and items[0]["width"] > 0 and items[0]["x"] > 0
+            notch = outside.get("notchRight")
+            on_screen = bool(items) and items[0]["width"] > 0 and items[0]["x"] > 0 and (notch is None or items[0]["x"] >= notch)
             record("menu bar item", len(items) == 1 and title.startswith(percent) and on_screen,
-                   f"{len(items)} item, title {title!r} at x={items[0]['x']} (battery is at {percent})" if items
+                   f"{len(items)} item, title {title!r} at x={items[0]['x']}, clear of the notch which ends at x={notch} (battery is at {percent})" if items
                    else "the item is not in the menu bar: it may be hidden behind the notch")
-            record("saved settings are applied", bool(re.fullmatch(r"\d+%  [+-]?\d+(\.\d)? W", title)),
-                   f"settings file asks for percentage and battery power, menu bar shows {title!r}")
+            record("the saved setting survives a restart", bool(re.fullmatch(r"\d+%  [+-]?\d+(\.\d)? W", title)),
+                   f"battery power was switched on before launch, menu bar shows {title!r}")
             record("no Dock icon", outside["activationPolicy"] == "accessory", f"activation policy {outside['activationPolicy']}")
             record("keep awake holds the Mac awake", "Battery Monitor: keep awake" in shell(["pmset", "-g", "assertions"]),
                    "pmset lists the app's sleep assertion" if "Battery Monitor: keep awake" in shell(["pmset", "-g", "assertions"]) else "no assertion in pmset -g assertions")
@@ -303,8 +410,15 @@ if BINARY.exists():
                 share = (cpu_b - cpu_a) / (t_b - t_a) * 100
                 record("CPU with the panel open under 10%", share < 10, f"{share:.1f}% of one core over {t_b - t_a:.0f} s with the flow animating")
 
+            # Change another setting while the app runs: it should show within one refresh.
+            run([str(BINARY), "--setting", "menu-bar-temperature", "on"])
+            time.sleep(13)
+            later = json.loads(run([str(tool), str(proc.pid)]).stdout)["menuBarItems"]
+            record("a setting changed while running shows up", bool(later) and later[0]["title"].endswith("°"),
+                   f"temperature switched on from outside, menu bar shows {later[0]['title']!r}" if later else "no menu bar item")
+
             idle_a, idle_t = cpu_seconds(proc.pid), time.time()
-            time.sleep(max(0, 128 - (time.time() - started)))
+            time.sleep(max(0, 132 - (time.time() - started)))
             idle_b = cpu_seconds(proc.pid)
             still = proc.poll() is None
             if idle_a is not None and idle_b is not None:
@@ -322,23 +436,31 @@ if BINARY.exists():
     finally:
         stop(proc)
 
-    # 8. The dashboard window opens, and the app still has no Dock icon
+    # 8. Only one copy runs: a second launch hands its arguments to the first and exits, and the first opens its window
     trace2 = HOME / "trace-dashboard.jsonl"
-    proc = subprocess.Popen([str(BINARY), "--no-prompts", "--open-dashboard"], env=dict(ENV, BATTERY_MONITOR_TRACE=str(trace2)),
+    proc = subprocess.Popen([str(BINARY), "--no-prompts"], env=dict(ENV, BATTERY_MONITOR_TRACE=str(trace2)),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(5)
+        time.sleep(4)
+        strict = {k: v for k, v in ENV.items() if k != "BATTERY_MONITOR_ALLOW_SECOND_INSTANCE"}
+        try:
+            second = subprocess.run([str(BINARY), "--no-prompts", "--open-dashboard"], env=strict, capture_output=True, timeout=10)
+            record("a second launch exits and leaves one copy", second.returncode == 0 and proc.poll() is None,
+                   f"second launch exited with {second.returncode}, first copy still running")
+        except subprocess.TimeoutExpired:
+            record("a second launch exits and leaves one copy", False, "the second launch kept running")
+        time.sleep(3)
         seen = run([str(tool), str(proc.pid)]) if proc.poll() is None and compiled.returncode == 0 else None
         outside = json.loads(seen.stdout) if seen and seen.stdout.strip() else None
         opened = next((e for e in events(trace2) if e["event"] == "dashboardOpened"), None)
         if outside and outside["trusted"]:
             windows = outside.get("windows", [])
-            record("dashboard window opens",
+            record("dashboard window opens on request",
                    bool(opened) and opened.get("visible") is True and any(w["width"] >= 760 and w["height"] >= 500 for w in windows),
-                   f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, the window server shows {windows}" if opened else "the app never reported its window open")
+                   f"asked for by the second launch; app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, the window server shows {windows}" if opened else "the first copy never opened its window")
             record("no Dock icon with the window open", outside["activationPolicy"] == "accessory", f"activation policy {outside['activationPolicy']}")
         else:
-            record("dashboard window opens", bool(opened) and opened.get("visible") is True, "app's own report only: could not inspect from outside")
+            record("dashboard window opens on request", bool(opened) and opened.get("visible") is True, "app's own report only: could not inspect from outside")
     finally:
         stop(proc)
 
@@ -399,6 +521,43 @@ if LIVE_LIMIT and BINARY.exists():
             after_stop, state = limit_state()
             record("ending top up puts the limit back", after_stop == target and state["active"] is False,
                    f"limit {after_stop}, top up state {state}")
+
+            # A top up task that is already due when the app starts must run, not be skipped.
+            now = time.time()
+            due = time.localtime(now - 120)
+            (HOME / "state.json").write_text(json.dumps({"tasks": [{
+                "id": "7A9619FF-8B86-D011-B42D-00C04FC964FF", "action": {"topUp": {}}, "repeats": {"daily": {}},
+                "hour": due.tm_hour, "minute": due.tm_min, "enabled": True, "createdAt": now - 600}]}))
+            plugged = ioreg()["ExternalConnected"]
+            app = subprocess.Popen([str(BINARY), "--no-prompts"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                time.sleep(7)
+                saved = json.loads((HOME / "state.json").read_text())
+                outcomes = [r["outcome"] for r in saved.get("runs", [])]
+                record("a top up task due at launch runs", outcomes == ["Done"], f"task outcomes {outcomes}")
+                if plugged:
+                    during, state = limit_state()
+                    record("the task's top up holds while plugged in", during == 100 and state["active"] is True, f"limit {during}, top up state {state}")
+                    run([str(BINARY), "--topup", "stop"])
+                else:
+                    # On battery the app must notice the top up and put the limit back by itself.
+                    time.sleep(14)
+                    back, state = limit_state()
+                    record("on battery the running app ends the top up itself", back == target and state["active"] is False,
+                           f"limit {back}, top up state {state}")
+                # Start a top up from outside while the app runs. The app has to pick it up.
+                run([str(BINARY), "--topup", "start"])
+                time.sleep(14)
+                seen_limit, state = limit_state()
+                if plugged:
+                    record("a top up started from outside is kept by the running app", seen_limit == 100 and state["active"] is True,
+                           f"limit {seen_limit}, top up state {state}")
+                    run([str(BINARY), "--topup", "stop"])
+                else:
+                    record("a top up started from outside is ended by the running app on battery", seen_limit == target and state["active"] is False,
+                           f"limit {seen_limit}, top up state {state}")
+            finally:
+                stop(app)
         finally:
             restore = run([str(BINARY), "--limit", "off"])
             after, _ = limit_state()

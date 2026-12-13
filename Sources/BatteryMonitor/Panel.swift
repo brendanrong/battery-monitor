@@ -26,10 +26,8 @@ struct PanelView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                let values = FlowValues(PowerFlow(reading))
-                FlowDiagram(values: values, active: model.panelVisible)
+                LiveFlow(values: FlowValues(PowerFlow(reading)), active: model.panelVisible)
                     .frame(height: 150)
-                    .animation(.smooth(duration: 0.9), value: values)
                 if let message = model.limitMessage {
                     Text(message)
                         .font(.caption)

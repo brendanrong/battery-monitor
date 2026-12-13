@@ -1,16 +1,27 @@
 #!/bin/bash
-# Builds a release binary and wraps it in "build/Battery Monitor.app", signed for this Mac only.
+# Builds "build/Battery Monitor.app", signed for this Mac only.
+# With xcodegen installed it builds through Xcode, which adds the metadata the Shortcuts app needs.
+# Without it, it falls back to a plain package build: the app works, but has no Shortcuts actions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
 APP="build/Battery Monitor.app"
 STAGE="build/stage-$$.app"
+mkdir -p build
 
-mkdir -p "$STAGE/Contents/MacOS"
-cp .build/release/BatteryMonitor "$STAGE/Contents/MacOS/BatteryMonitor"
-cp Resources/Info.plist "$STAGE/Contents/Info.plist"
-codesign --force --sign - "$STAGE" >/dev/null
+if command -v xcodegen >/dev/null 2>&1; then
+  xcodegen generate --quiet --spec project.yml
+  xcodebuild -project BatteryMonitor.xcodeproj -scheme BatteryMonitorApp -configuration Release \
+    -derivedDataPath build/xcode -quiet build
+  ditto "build/xcode/Build/Products/Release/Battery Monitor.app" "$STAGE"
+else
+  echo "xcodegen not found: building without Shortcuts actions" >&2
+  swift build -c release
+  mkdir -p "$STAGE/Contents/MacOS"
+  cp .build/release/BatteryMonitor "$STAGE/Contents/MacOS/BatteryMonitor"
+  cp Resources/Info.plist "$STAGE/Contents/Info.plist"
+  codesign --force --sign - "$STAGE" >/dev/null
+fi
 
 # Swap the finished bundle into place so a half-built app never sits at the real path, then drop the old one.
 if [ -e "$APP" ]; then

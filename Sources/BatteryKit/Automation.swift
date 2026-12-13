@@ -40,6 +40,70 @@ public enum TopUpPolicy {
     }
 }
 
+/// Sets the limit and runs a top up, keeping the saved top up state in step.
+/// The command line and the Shortcuts actions both go through this.
+public struct ChargeActions: Sendable {
+    public enum Failure: Error, Equatable, LocalizedError {
+        case noLimitToLift
+
+        public var errorDescription: String? {
+            "No charge limit is set, so there is nothing to top up past."
+        }
+    }
+
+    private let controller: ChargeLimitController
+    private let stateFile: JSONFile<AppState>
+
+    public init(controller: ChargeLimitController, stateFile: JSONFile<AppState>) {
+        self.controller = controller
+        self.stateFile = stateFile
+    }
+
+    public func state() throws -> ChargeLimitState {
+        let state = try controller.state()
+        guard state.supported else { throw ChargeLimitError.unsupported }
+        return state
+    }
+
+    public var topUp: TopUpState {
+        stateFile.load(fallback: AppState()).topUp
+    }
+
+    /// A limit set by hand ends any top up.
+    @discardableResult
+    public func setLimit(_ percent: Int) throws -> ChargeLimitState {
+        try controller.apply(percent)
+        var saved = stateFile.load(fallback: AppState())
+        if saved.topUp.active {
+            saved.topUp.active = false
+            try stateFile.save(saved)
+        }
+        return try state()
+    }
+
+    @discardableResult
+    public func startTopUp() throws -> TopUpState {
+        let current = try state()
+        var saved = stateFile.load(fallback: AppState())
+        guard current.isLimited || saved.topUp.active else { throw Failure.noLimitToLift }
+        let (topUp, action) = TopUpPolicy.start(saved.topUp, currentLimit: current.limit)
+        if case let .setLimit(percent) = action { try controller.apply(percent) }
+        saved.topUp = topUp
+        try stateFile.save(saved)
+        return topUp
+    }
+
+    @discardableResult
+    public func stopTopUp() throws -> TopUpState {
+        var saved = stateFile.load(fallback: AppState())
+        let (topUp, action) = TopUpPolicy.stop(saved.topUp)
+        if case let .setLimit(percent) = action { try controller.apply(percent) }
+        saved.topUp = topUp
+        try stateFile.save(saved)
+        return topUp
+    }
+}
+
 // MARK: - Keep awake
 
 public struct KeepAwakeSettings: Codable, Equatable, Sendable {
@@ -275,7 +339,7 @@ public enum AppPaths {
 }
 
 /// Loads and saves one value as a JSON file. A missing or unreadable file gives the fallback.
-public struct JSONFile<Value: Codable> {
+public struct JSONFile<Value: Codable>: Sendable {
     public let url: URL
 
     public init(url: URL) {

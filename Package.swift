@@ -4,6 +4,9 @@ import PackageDescription
 let package = Package(
     name: "BatteryMonitor",
     platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "BatteryKit", targets: ["BatteryKit"]),
+    ],
     targets: [
         .target(name: "BatteryKit"),
         .executableTarget(name: "BatteryMonitor", dependencies: ["BatteryKit"]),

@@ -30,8 +30,20 @@ struct FlowValues: Equatable {
     }
 }
 
-/// The live diagram. Stream widths ease to new values, and light drifts along each stream
-/// in the direction the power is going, faster when more is flowing.
+/// The diagram as the panel and the window show it. Stream widths ease to new values, unless
+/// Reduce Motion is on, in which case they change at once and nothing drifts.
+struct LiveFlow: View {
+    var values: FlowValues
+    var active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        FlowDiagram(values: values, active: active)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.9), value: values)
+    }
+}
+
+/// Light drifts along each stream in the direction the power is going, faster when more is flowing.
 struct FlowDiagram: View, Animatable {
     var values: FlowValues
     /// False while the panel or window holding the diagram is not showing. The animation stops, so it costs nothing.
@@ -104,9 +116,7 @@ struct FlowRenderer {
     static let nodeGap: CGFloat = 8
     static let ribbonInset: CGFloat = 9
     static let ribbonCorner: CGFloat = 4
-    static let fullScaleWatts = 90.0
     static let minimumNode: CGFloat = 44
-    static let minimumRibbon: CGFloat = 16
     static let adapterColor = Color(red: 0.96, green: 0.68, blue: 0.18)
     static let batteryColor = Color(red: 0.25, green: 0.76, blue: 0.46)
     static let macColor = Color(red: 0.36, green: 0.57, blue: 0.98)
@@ -124,16 +134,10 @@ struct FlowRenderer {
         let batterySinkShown = shown[0]
         let macShown = max(shown[1], shown[2])
 
-        // Thickness is on a fixed scale, so the same wattage always looks the same and a light load looks light.
-        // The full height stands for `fullScaleWatts`, or for the total when more than that is flowing.
-        // A floor keeps a small stream wide enough to carry its label.
-        let available = max(40, size.height - Self.nodeGap - (Self.minimumNode - Self.minimumRibbon))
-        let total = max(watts.reduce(0, +), Self.fullScaleWatts)
-        var thickness = zip(watts, shown).map { max(CGFloat($0 / total) * available, Self.minimumRibbon * $1) }
-        let excess = thickness.reduce(0, +) - available
-        if excess > 0, let widest = thickness.indices.max(by: { thickness[$0] < thickness[$1] }) {
-            thickness[widest] = max(Self.minimumRibbon, thickness[widest] - excess)
-        }
+        // Thickness is proportional to watts on a fixed scale. The sum is kept small enough that both
+        // columns fit even when one node is at its minimum height.
+        let available = max(40, size.height - Self.nodeGap - Self.minimumNode)
+        let thickness = PowerFlow.streamThickness(watts: watts, available: Double(available)).map { CGFloat($0) }
 
         // Left column: adapter on top, battery as a source below. Right column: battery as a sink on top, Mac below.
         let adapterHeight = max(thickness[0] + thickness[1], Self.minimumNode * adapterShown)
@@ -169,12 +173,16 @@ struct FlowRenderer {
                 &context, x0: x0, x1: x1, fromTop: ribbon.from, toTop: ribbon.to, thickness: thickness[index],
                 color: ribbon.color, opacity: Double(shown[index]), phase: phases[index]
             )
-            if thickness[index] >= 15, shown[index] > 0.5 {
+            if shown[index] > 0.5 {
                 let label = Text(BatteryText.watts(watts[index]))
                     .font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(.primary)
-                let middle = CGPoint(x: (x0 + x1) / 2, y: (ribbon.from + ribbon.to + thickness[index]) / 2)
-                context.draw(context.resolve(label), at: middle)
+                let centre = (ribbon.from + ribbon.to + thickness[index]) / 2
+                // A thin stream cannot hold its label, so the label sits just outside it:
+                // above the stream into the battery, below the streams into the Mac.
+                let offset = thickness[index] / 2 + 9
+                let y = thickness[index] >= 15 ? centre : (index == 0 ? centre - offset : centre + offset)
+                context.draw(context.resolve(label), at: CGPoint(x: (x0 + x1) / 2, y: min(max(y, 8), size.height - 8)))
             }
         }
 
@@ -191,7 +199,7 @@ struct FlowRenderer {
         thickness: CGFloat, color: Color, opacity: Double, phase: Double
     ) {
         // The outline is drawn inset by the corner size and then stroked with round joins, which rounds the corners.
-        let r = min(Self.ribbonCorner, thickness / 2 - 0.5)
+        let r = max(0.2, min(Self.ribbonCorner, thickness / 2 - 0.5))
         let bend = (x0 + x1) / 2
         var path = Path()
         path.move(to: CGPoint(x: x0 + r, y: fromTop + r))

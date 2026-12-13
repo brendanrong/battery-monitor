@@ -26,13 +26,16 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     public var adapterWatts: Int?
     public var systemPowerInMW: Int?
     public var systemLoadMW: Int?
+    /// Battery power as macOS's power telemetry reports it, in milliwatts. Negative while discharging.
+    public var batteryTelemetryMW: Int?
     public var temperatureC: Double?
 
     public init(
         timestamp: Date, percent: Int, isCharging: Bool, externalConnected: Bool, fullyCharged: Bool,
         cycleCount: Int, designCycleCount: Int? = nil, designCapacityMAh: Int, maxCapacityMAh: Int,
         currentCapacityMAh: Int, voltageMV: Int, amperageMA: Int, timeRemainingMinutes: Int? = nil,
-        adapterWatts: Int? = nil, systemPowerInMW: Int? = nil, systemLoadMW: Int? = nil, temperatureC: Double? = nil
+        adapterWatts: Int? = nil, systemPowerInMW: Int? = nil, systemLoadMW: Int? = nil,
+        batteryTelemetryMW: Int? = nil, temperatureC: Double? = nil
     ) {
         self.timestamp = timestamp
         self.percent = percent
@@ -50,6 +53,7 @@ public struct BatteryReading: Codable, Equatable, Sendable {
         self.adapterWatts = adapterWatts
         self.systemPowerInMW = systemPowerInMW
         self.systemLoadMW = systemLoadMW
+        self.batteryTelemetryMW = batteryTelemetryMW
         self.temperatureC = temperatureC
     }
 
@@ -62,8 +66,11 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     }
 
     /// Power into the battery in watts. Negative while discharging.
+    /// macOS's power telemetry is used when present, because it is measured together with adapter power
+    /// and system load: the three add up. Voltage times current is the fallback on Macs without it.
     public var batteryPowerW: Double {
-        Double(voltageMV) * Double(amperageMA) / 1_000_000
+        if let batteryTelemetryMW { return Double(batteryTelemetryMW) / 1000 }
+        return Double(voltageMV) * Double(amperageMA) / 1_000_000
     }
 
     public var state: PowerState {
@@ -113,6 +120,7 @@ public enum BatteryParser {
             adapterWatts: watts,
             systemPowerInMW: signedInt(telemetry["SystemPowerIn"]),
             systemLoadMW: signedInt(telemetry["SystemLoad"]),
+            batteryTelemetryMW: signedInt(telemetry["BatteryPower"]),
             temperatureC: temperature
         )
     }

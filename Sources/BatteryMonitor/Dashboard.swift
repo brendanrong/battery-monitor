@@ -113,6 +113,8 @@ private struct HistoryChart: View {
     var color: Color
     var domain: ClosedRange<Double>?
     var limit: Double?
+    /// Scale the axis to the data, for values like temperature that never come near zero.
+    var fit = false
 
     private struct Point: Identifiable {
         let id: Int
@@ -132,6 +134,11 @@ private struct HistoryChart: View {
             result.append(Point(id: index, date: sample.date, value: y, segment: segment))
         }
         return result
+    }
+
+    private func fitted(_ points: [Point]) -> ClosedRange<Double>? {
+        guard fit, let low = points.map(\.value).min(), let high = points.map(\.value).max() else { return nil }
+        return (low - 2).rounded(.down)...(high + 2).rounded(.up)
     }
 
     var body: some View {
@@ -173,7 +180,7 @@ private struct HistoryChart: View {
             }
             .padding(.trailing, 4)
             .frame(height: 96)
-            if let domain {
+            if let domain = domain ?? fitted(points) {
                 chart.chartYScale(domain: domain)
             } else {
                 chart
@@ -202,7 +209,7 @@ private struct OverviewPage: View {
                                              limit: model.limit?.isLimited == true ? Double(model.limit!.limit) : nil)
                             }
                             Card(title: "Battery temperature") {
-                                HistoryChart(samples: model.samples, value: { $0.tempC }, unit: "°", color: .orange)
+                                HistoryChart(samples: model.samples, value: { $0.tempC }, unit: "°", color: .orange, fit: true)
                             }
                             energy
                         }
@@ -255,9 +262,8 @@ private struct OverviewPage: View {
                     Text("\(watts) W charger").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            FlowDiagram(values: values, active: model.dashboardVisible)
+            LiveFlow(values: values, active: model.dashboardVisible)
                 .frame(height: 160)
-                .animation(.smooth(duration: 0.9), value: values)
         }
     }
 

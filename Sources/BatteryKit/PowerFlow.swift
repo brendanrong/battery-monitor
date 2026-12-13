@@ -76,6 +76,20 @@ public struct PowerFlow: Equatable, Sendable {
         self.init(adapterW: adapter, batteryW: battery, plugged: reading.externalConnected)
     }
 
+    /// The power one unit of drawn height stands for is fixed, so the same wattage always looks the same.
+    public static let fullScaleWatts = 90.0
+
+    /// Drawn thickness for streams of the given watts, in the same unit as `available`.
+    /// Thickness is proportional to watts. `available` stands for `fullScaleWatts`, or for the total when
+    /// more than that is flowing. A stream fades in over its first watt, and never draws thinner than `minimum`.
+    public static func streamThickness(watts: [Double], available: Double, minimum: Double = 3) -> [Double] {
+        let total = max(watts.reduce(0, +), fullScaleWatts)
+        return watts.map { value in
+            guard value > 0 else { return 0 }
+            return max(value / total * available, minimum * min(1, value))
+        }
+    }
+
     public func watts(from: Node, to: Node) -> Double {
         streams.first { $0.from == from && $0.to == to }?.watts ?? 0
     }

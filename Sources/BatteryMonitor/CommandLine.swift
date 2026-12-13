@@ -13,10 +13,14 @@ enum CLI {
     BatteryMonitor --limit <n|off>       set the charge limit to a value macOS offers, or turn it off
     BatteryMonitor --topup <start|stop|status>
                                          charge to 100% once, or go back to the earlier limit
+    BatteryMonitor --setting <name> <value>
+                                         change a setting, for example: --setting menu-bar-power on
     BatteryMonitor --energy              print the apps using the most power over two seconds
     BatteryMonitor --snapshot <png> [--dashboard] [--dark]
                                          draw the panel or the dashboard to a PNG file
-    BatteryMonitor --flow-frames <dir>   draw still frames of the power flow in each of its four states
+    BatteryMonitor --flow-frames <dir> [--fixtures <dir>]
+                                         draw still frames of the power flow in each of its four states,
+                                         from saved battery captures when a fixtures folder is given
     """
 
     @MainActor
@@ -29,6 +33,8 @@ enum CLI {
             return limit(arguments.dropFirst().first)
         case "--topup":
             return topUp(arguments.dropFirst().first)
+        case "--setting":
+            return setting(arguments.dropFirst().first, arguments.dropFirst(2).first)
         case "--energy":
             return energy()
         case "--snapshot":
@@ -36,7 +42,8 @@ enum CLI {
             return snapshot(to: arguments[1], dashboard: arguments.contains("--dashboard"), dark: arguments.contains("--dark"))
         case "--flow-frames":
             guard arguments.count >= 2 else { print(usage); return 64 }
-            return flowFrames(into: arguments[1])
+            let fixtures = arguments.firstIndex(of: "--fixtures").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+            return flowFrames(into: arguments[1], fixtures: fixtures)
         case "--help", "-h":
             print(usage)
             return 0
@@ -109,23 +116,20 @@ enum CLI {
         print("options: \(state.options.map(String.init).joined(separator: " "))")
     }
 
+    private static var actions: ChargeActions {
+        ChargeActions(
+            controller: ChargeLimitController(backend: PowerUIChargeLimitBackend()),
+            stateFile: JSONFile<AppState>(url: AppPaths.state)
+        )
+    }
+
     private static func limit(_ value: String?) -> Int32 {
-        let controller = ChargeLimitController(backend: PowerUIChargeLimitBackend())
         do {
             if let value {
                 guard let percent = value.lowercased() == "off" ? 100 : Int(value) else { print(usage); return 64 }
-                try controller.apply(percent)
-                // A limit set by hand ends any top up, the same as in the app.
-                let file = JSONFile<AppState>(url: AppPaths.state)
-                var saved = file.load(fallback: AppState())
-                if saved.topUp.active {
-                    saved.topUp.active = false
-                    try file.save(saved)
-                }
+                try actions.setLimit(percent)
             }
-            let state = try controller.state()
-            guard state.supported else { return fail("This Mac does not offer a charge limit.") }
-            describe(state)
+            describe(try actions.state())
             return 0
         } catch {
             return fail(error.localizedDescription)
@@ -133,33 +137,51 @@ enum CLI {
     }
 
     private static func topUp(_ verb: String?) -> Int32 {
-        let controller = ChargeLimitController(backend: PowerUIChargeLimitBackend())
-        let file = JSONFile<AppState>(url: AppPaths.state)
-        var saved = file.load(fallback: AppState())
         do {
-            let current = try controller.state()
-            guard current.supported else { return fail("This Mac does not offer a charge limit.") }
-            let action: TopUpAction
             switch verb {
-            case "start":
-                guard current.isLimited || saved.topUp.active else { return fail("No charge limit is set, so there is nothing to top up past.") }
-                (saved.topUp, action) = TopUpPolicy.start(saved.topUp, currentLimit: current.limit)
-            case "stop":
-                (saved.topUp, action) = TopUpPolicy.stop(saved.topUp)
-            case "status", nil:
-                action = .none
+            case "start": try actions.startTopUp()
+            case "stop": try actions.stopTopUp()
+            case "status", nil: break
             default:
                 print(usage)
                 return 64
             }
-            if case let .setLimit(percent) = action { try controller.apply(percent) }
-            try file.save(saved)
-            print("top up: \(saved.topUp.active ? "on, returns to \(saved.topUp.previousLimit)%" : "off")")
-            describe(try controller.state())
+            let topUp = actions.topUp
+            print("top up: \(topUp.active ? "on, returns to \(topUp.previousLimit)%" : "off")")
+            describe(try actions.state())
             return 0
         } catch {
             return fail(error.localizedDescription)
         }
+    }
+
+    static let settingNames = [
+        "menu-bar-percent", "menu-bar-power", "menu-bar-temperature", "charge-alert", "charge-alert-at",
+        "heat-alert", "heat-alert-at", "keep-awake-floor", "keep-awake-ends-unplugged",
+    ]
+
+    /// Changes one setting through the same binding the window's controls use, so it is saved the same way.
+    @MainActor
+    private static func setting(_ name: String?, _ value: String?) -> Int32 {
+        guard let name, let value else { print("settings: \(settingNames.joined(separator: ", "))"); return 64 }
+        let model = BatteryModel()
+        let flag: Bool? = ["on", "true", "yes"].contains(value.lowercased()) ? true : ["off", "false", "no"].contains(value.lowercased()) ? false : nil
+        let number = Int(value)
+        switch (name, flag, number) {
+        case let ("menu-bar-percent", on?, _): model.binding(\.menuBarShowsPercent).wrappedValue = on
+        case let ("menu-bar-power", on?, _): model.binding(\.menuBarShowsPower).wrappedValue = on
+        case let ("menu-bar-temperature", on?, _): model.binding(\.menuBarShowsTemperature).wrappedValue = on
+        case let ("charge-alert", on?, _): model.binding(\.alerts.chargeAlertEnabled).wrappedValue = on
+        case let ("charge-alert-at", _, n?) where (50...100).contains(n): model.binding(\.alerts.chargeThreshold).wrappedValue = n
+        case let ("heat-alert", on?, _): model.binding(\.alerts.temperatureAlertEnabled).wrappedValue = on
+        case let ("heat-alert-at", _, n?) where (30...50).contains(n): model.binding(\.alerts.temperatureThresholdC).wrappedValue = Double(n)
+        case let ("keep-awake-floor", _, n?) where (5...95).contains(n): model.binding(\.keepAwake.stopBelowPercent).wrappedValue = n
+        case let ("keep-awake-ends-unplugged", on?, _): model.binding(\.keepAwake.stopWhenUnplugged).wrappedValue = on
+        default:
+            return fail("Unknown setting or value. Settings: \(settingNames.joined(separator: ", ")). Switches take on or off.")
+        }
+        print("\(name) = \(value)")
+        return 0
     }
 
     private static func energy() -> Int32 {
@@ -193,7 +215,13 @@ enum CLI {
         window.orderFrontRegardless()
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(settle))
-        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        // Always two pixels to a point, whatever screen the Mac is using, so pictures can be compared.
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return nil }
+        bitmap.size = size
         host.cacheDisplay(in: host.bounds, to: bitmap)
         window.orderOut(nil)
         return bitmap.representation(using: .png, properties: [:])
@@ -221,11 +249,21 @@ enum CLI {
 
     /// Still frames of the flow for each state, at two moments of the animation, plus one with motion off.
     @MainActor
-    private static func flowFrames(into directory: String) -> Int32 {
+    private static func flowFrames(into directory: String, fixtures: String?) -> Int32 {
+        /// The flow a saved battery capture gives, or a made-up one when there is no capture to use.
+        func flow(_ fixture: String, madeUp: PowerFlow) -> PowerFlow {
+            guard let fixtures,
+                  let data = FileManager.default.contents(atPath: "\(fixtures)/\(fixture).plist"),
+                  let raw = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let reading = BatteryParser.parse(raw)
+            else { return madeUp }
+            return PowerFlow(reading)
+        }
+        // No capture exists of a charger that cannot keep up, so that state always uses made-up numbers.
         let states: [(name: String, flow: PowerFlow)] = [
-            ("charging", PowerFlow(adapterW: 80.4, batteryW: 20.3, plugged: true)),
-            ("holding", PowerFlow(adapterW: 62.0, batteryW: 0.2, plugged: true)),
-            ("battery", PowerFlow(adapterW: 0, batteryW: -22.7, plugged: false)),
+            ("charging", flow("charging", madeUp: PowerFlow(adapterW: 80.4, batteryW: 20.3, plugged: true))),
+            ("holding", flow("full", madeUp: PowerFlow(adapterW: 62.0, batteryW: 0.2, plugged: true))),
+            ("battery", flow("discharging", madeUp: PowerFlow(adapterW: 0, batteryW: -22.7, plugged: false))),
             ("weak", PowerFlow(adapterW: 29.6, batteryW: -8.2, plugged: true)),
         ]
         do {
@@ -239,7 +277,8 @@ enum CLI {
                     guard let png = render(view, dark: true, settle: 0.25) else { return fail("Could not draw \(state.name).") }
                     try png.write(to: URL(fileURLWithPath: "\(directory)/\(state.name)-\(frame.suffix).png"))
                 }
-                print("\(state.name): \(state.flow.mode.rawValue) \(FlowValues(state.flow).spoken)")
+                let streams = state.flow.streams.map { "\($0.from.rawValue)>\($0.to.rawValue)=\(String(format: "%.3f", $0.watts))" }
+                print("\(state.name): \(state.flow.mode.rawValue) \(streams.joined(separator: " "))")
             }
         } catch {
             return fail(error.localizedDescription)

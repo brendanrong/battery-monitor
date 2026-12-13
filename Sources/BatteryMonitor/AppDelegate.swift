@@ -44,11 +44,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         model.start(promptForNotifications: !CommandLine.arguments.contains("--no-prompts"))
         trackLabel()
-        if CommandLine.arguments.contains("--open-dashboard") {
+        handle(arguments: CommandLine.arguments)
+        // A second launch hands its arguments to this one and exits (see main.swift).
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(commandFromSecondLaunch(_:)), name: Self.commandName, object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
+    }
+
+    static let commandName = Notification.Name("local.battery-monitor.command")
+
+    @objc private func commandFromSecondLaunch(_ notification: Notification) {
+        handle(arguments: (notification.object as? String)?.components(separatedBy: "\n") ?? [])
+    }
+
+    private func handle(arguments: [String]) {
+        if arguments.contains("--open-dashboard") {
             openDashboard()
         }
-        if let flag = CommandLine.arguments.firstIndex(of: "--keep-awake"), flag + 1 < CommandLine.arguments.count,
-           let minutes = Int(CommandLine.arguments[flag + 1]), minutes > 0 {
+        if let flag = arguments.firstIndex(of: "--keep-awake"), flag + 1 < arguments.count,
+           let minutes = Int(arguments[flag + 1]), minutes > 0 {
             model.startKeepAwake(minutes: minutes)
         }
     }

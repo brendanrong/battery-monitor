@@ -24,7 +24,8 @@ func fixture(_ name: String) throws -> [String: Any] {
         #expect(reading.measuredCapacityPercent == 94)
         #expect(reading.voltageMV == 13157)
         #expect(reading.amperageMA == 1541)
-        #expect(abs(reading.batteryPowerW - 20.27) < 0.01)
+        #expect(reading.batteryTelemetryMW == 17243)
+        #expect(reading.batteryPowerW == 17.243)
         #expect(reading.timeRemainingMinutes == 18)
         #expect(reading.adapterWatts == 90)
         #expect(reading.systemPowerInMW == 80364)
@@ -39,11 +40,19 @@ func fixture(_ name: String) throws -> [String: Any] {
         #expect(!reading.externalConnected)
         #expect(reading.amperageMA == -3708)
         #expect(reading.voltageMV == 12693)
-        #expect(abs(reading.batteryPowerW + 47.07) < 0.01)
+        #expect(reading.batteryPowerW == -39.765)
         #expect(reading.timeRemainingMinutes == 87)
         #expect(reading.adapterWatts == nil)
         #expect(BatteryText.statusSentence(reading, limit: nil, toppingUp: false)
             == "Running on the battery. About 1 h 27 min left at this rate.")
+    }
+
+    @Test func batteryPowerFallsBackToVoltageTimesCurrent() throws {
+        var raw = try fixture("discharging")
+        raw["PowerTelemetryData"] = nil
+        let reading = try #require(BatteryParser.parse(raw))
+        #expect(reading.batteryTelemetryMW == nil)
+        #expect(abs(reading.batteryPowerW + 47.07) < 0.01)   // 12.693 V times -3.708 A
     }
 
     @Test func aCurrentStoredAsWrappedUnsignedReadsAsNegative() throws {

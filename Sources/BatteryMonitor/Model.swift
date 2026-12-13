@@ -43,6 +43,9 @@ final class BatteryModel {
     @ObservationIgnored private var assertion: IOPMAssertionID = 0
     @ObservationIgnored private var lastPrune = Date.distantPast
     @ObservationIgnored private var lastHealthRead = Date.distantPast
+    @ObservationIgnored private var stateStamp: Date?
+    @ObservationIgnored private var settingsStamp: Date?
+    @ObservationIgnored private var mayPrompt = false
 
     private static let chartWindow: TimeInterval = 24 * 3600
     private static let retention: TimeInterval = 7 * 24 * 3600
@@ -50,15 +53,17 @@ final class BatteryModel {
     init() {
         settings = settingsFile.load(fallback: AppSettings())
         state = stateFile.load(fallback: AppState())
+        settingsStamp = Self.stamp(AppPaths.settings)
+        stateStamp = Self.stamp(AppPaths.state)
     }
 
-    var flow: PowerFlow? { reading.map(PowerFlow.init) }
     var toppingUp: Bool { state.topUp.active }
 
     // MARK: Lifecycle
 
     /// Starts live monitoring. Used by the menu bar app only.
     func start(promptForNotifications: Bool) {
+        mayPrompt = promptForNotifications
         loadHistory()
         refresh()
         refreshLimit()
@@ -153,12 +158,14 @@ final class BatteryModel {
     // MARK: Readings
 
     func refresh() {
+        syncFromDisk()
         guard let new = source.read() else { return }
         reading = new
         for alert in alerts.evaluate(new, settings: settings.alerts) {
             Notifier.post(alert)
         }
-        if let limit {
+        // Not while a limit change is on its way to macOS: the limit held here is the old one until it returns.
+        if let limit, !limitBusy {
             let (topUp, action) = TopUpPolicy.onReading(state.topUp, plugged: new.externalConnected, currentLimit: limit.limit)
             if topUp != state.topUp {
                 state.topUp = topUp
@@ -212,7 +219,11 @@ final class BatteryModel {
         let limiter = limiter
         Task.detached(priority: .utility) {
             guard let state = try? limiter.state() else { return }
-            await MainActor.run { self.limit = state }
+            await MainActor.run {
+                self.limit = state
+                // Tasks wait for the limit to be known. Run any that are due now that it is.
+                self.runDueTasks(now: Date())
+            }
         }
     }
 
@@ -321,6 +332,8 @@ final class BatteryModel {
     }
 
     private func runDueTasks(now: Date) {
+        // Tasks wait until the current limit is known, so one that is due at launch is not judged on a blank.
+        guard limit != nil, !limitBusy else { return }
         let due = ScheduleEngine.due(state.tasks, now: now, calendar: .current)
         guard !due.isEmpty else { return }
         for task in due {
@@ -363,7 +376,8 @@ final class BatteryModel {
             set: { newValue in
                 self.settings[keyPath: keyPath] = newValue
                 try? self.settingsFile.save(self.settings)
-                if self.settings.alerts.chargeAlertEnabled || self.settings.alerts.temperatureAlertEnabled {
+                self.settingsStamp = Self.stamp(AppPaths.settings)
+                if self.mayPrompt, self.settings.alerts.chargeAlertEnabled || self.settings.alerts.temperatureAlertEnabled {
                     Notifier.requestAuthorization()
                 }
             }
@@ -372,6 +386,31 @@ final class BatteryModel {
 
     private func saveState() {
         try? stateFile.save(state)
+        stateStamp = Self.stamp(AppPaths.state)
+    }
+
+    /// The command line and the Shortcuts actions change the saved files while the app runs. Pick those up.
+    private func syncFromDisk() {
+        let stateNow = Self.stamp(AppPaths.state)
+        if stateNow != stateStamp {
+            stateStamp = stateNow
+            let loaded = stateFile.load(fallback: state)
+            if loaded != state {
+                state = loaded
+                // Whoever changed the state probably changed the limit too. Read it now, so the top up rules
+                // below are not applied against the limit from before.
+                if let current = try? limiter.state() { limit = current }
+            }
+        }
+        let settingsNow = Self.stamp(AppPaths.settings)
+        if settingsNow != settingsStamp {
+            settingsStamp = settingsNow
+            settings = settingsFile.load(fallback: settings)
+        }
+    }
+
+    private static func stamp(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

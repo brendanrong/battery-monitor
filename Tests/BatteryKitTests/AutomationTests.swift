@@ -7,8 +7,9 @@ import Testing
         let flow = PowerFlow(try #require(BatteryParser.parse(try fixture("charging"))))
         #expect(flow.mode == .charging)
         #expect(abs(flow.adapterW - 80.364) < 0.001)
-        #expect(abs(flow.batteryW - 20.27) < 0.01)
-        #expect(abs(flow.macW - (80.364 - 20.275)) < 0.01)
+        #expect(flow.batteryW == 17.243)
+        // What is left for the Mac is exactly the system load macOS reports in the same reading.
+        #expect(abs(flow.macW - 63.121) < 0.0001)
         #expect(flow.streams.map(\.from) == [.adapter, .adapter])
         #expect(flow.streams.map(\.to) == [.battery, .mac])
         // Everything that comes in goes somewhere.
@@ -33,7 +34,7 @@ import Testing
         let flow = PowerFlow(try #require(BatteryParser.parse(try fixture("discharging"))))
         #expect(flow.mode == .onBattery)
         #expect(flow.adapterW == 0)
-        #expect(abs(flow.macW - 47.07) < 0.01)
+        #expect(abs(flow.macW - 39.765) < 0.0001)   // the system load in the same capture
         #expect(flow.streams.count == 1)
         #expect(flow.watts(from: .battery, to: .mac) == flow.macW)
         #expect(flow.watts(from: .adapter, to: .mac) == 0)
@@ -61,6 +62,29 @@ import Testing
         #expect(flow.mode == .charging)
         #expect(abs(flow.adapterW - 50.27) < 0.01)
         #expect(abs(flow.macW - 30) < 0.01)
+    }
+
+    @Test func streamThicknessIsProportionalToWatts() {
+        let t = PowerFlow.streamThickness(watts: [8.2, 29.6, 0], available: 128)
+        #expect(abs(t[0] - 8.2 / 90 * 128) < 0.0001)
+        #expect(abs(t[1] - 29.6 / 90 * 128) < 0.0001)
+        #expect(t[2] == 0)
+        // Twice the watts draws twice as thick, for small streams as well as large ones.
+        #expect(abs(t[1] / t[0] - 29.6 / 8.2) < 0.0001)
+        let small = PowerFlow.streamThickness(watts: [3, 6, 12], available: 128)
+        #expect(abs(small[1] / small[0] - 2) < 0.0001 && abs(small[2] / small[1] - 2) < 0.0001)
+    }
+
+    @Test func streamThicknessFillsTheHeightAboveFullScale() {
+        let t = PowerFlow.streamThickness(watts: [40, 100, 0], available: 128)
+        #expect(abs(t[0] + t[1] - 128) < 0.0001)
+        #expect(abs(t[1] / t[0] - 2.5) < 0.0001)
+    }
+
+    @Test func aTrickleStaysVisibleAndFadesInOverItsFirstWatt() {
+        #expect(PowerFlow.streamThickness(watts: [1.2], available: 128)[0] == 3)
+        #expect(PowerFlow.streamThickness(watts: [0.5], available: 128)[0] == 1.5)
+        #expect(PowerFlow.streamThickness(watts: [0], available: 128)[0] == 0)
     }
 
     @Test func hardwarePercentUsesTheBatterysOwnCount() throws {
@@ -145,6 +169,58 @@ import Testing
 
     @Test func nothingHappensWhenIdle() {
         #expect(TopUpPolicy.onReading(TopUpState(), plugged: false, currentLimit: 80).1 == .none)
+    }
+}
+
+@Suite struct ChargeActionsTests {
+    private func actions(limit: Int) -> (ChargeActions, FakeLimitBackend, JSONFile<AppState>) {
+        let backend = FakeLimitBackend()
+        backend.limit = limit
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("battery-monitor-tests-\(UUID().uuidString)/state.json")
+        let file = JSONFile<AppState>(url: url)
+        return (ChargeActions(controller: ChargeLimitController(backend: backend), stateFile: file), backend, file)
+    }
+
+    @Test func topUpLiftsTheLimitAndSavesWhatToRestore() throws {
+        let (actions, backend, file) = actions(limit: 85)
+        #expect(try actions.startTopUp() == TopUpState(active: true, previousLimit: 85))
+        #expect(backend.limit == 100)
+        #expect(file.load(fallback: AppState()).topUp == TopUpState(active: true, previousLimit: 85))
+        #expect(try actions.stopTopUp() == TopUpState(active: false, previousLimit: 85))
+        #expect(backend.limit == 85)
+        #expect(file.load(fallback: AppState()).topUp.active == false)
+    }
+
+    @Test func topUpNeedsALimitToLift() {
+        let (actions, backend, _) = actions(limit: 100)
+        #expect(throws: ChargeActions.Failure.noLimitToLift) { try actions.startTopUp() }
+        #expect(backend.calls.isEmpty)
+    }
+
+    @Test func aLimitSetByHandEndsTheTopUp() throws {
+        let (actions, backend, file) = actions(limit: 80)
+        try actions.startTopUp()
+        #expect(try actions.setLimit(90).limit == 90)
+        #expect(backend.limit == 90)
+        #expect(file.load(fallback: AppState()).topUp.active == false)
+        // Stopping now changes nothing: there is no top up to end.
+        try actions.stopTopUp()
+        #expect(backend.limit == 90)
+    }
+
+    @Test func settingTheLimitKeepsSavedTasks() throws {
+        let (actions, _, file) = actions(limit: 80)
+        let task = ScheduledTask(action: .topUp, repeats: .daily, hour: 7, minute: 0, createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+        try file.save(AppState(topUp: TopUpState(active: true, previousLimit: 80), tasks: [task]))
+        try actions.setLimit(85)
+        #expect(file.load(fallback: AppState()).tasks == [task])
+    }
+
+    @Test func unsupportedMacsAreRefused() {
+        let (actions, backend, _) = actions(limit: 80)
+        backend.supported = false
+        #expect(throws: ChargeLimitError.unsupported) { try actions.setLimit(80) }
+        #expect(throws: ChargeLimitError.unsupported) { try actions.startTopUp() }
     }
 }
 

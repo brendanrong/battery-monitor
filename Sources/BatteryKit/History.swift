@@ -43,12 +43,8 @@ public final class HistoryStore {
         self.url = url
     }
 
-    /// `BATTERY_MONITOR_HISTORY` overrides the location, for tests and screenshots.
     public static func defaultURL() -> URL {
-        if let override = ProcessInfo.processInfo.environment["BATTERY_MONITOR_HISTORY"], !override.isEmpty {
-            return URL(fileURLWithPath: override)
-        }
-        return AppPaths.directory.appendingPathComponent("history.jsonl")
+        AppPaths.directory.appendingPathComponent("history.jsonl")
     }
 
     public func append(_ sample: HistorySample) throws {

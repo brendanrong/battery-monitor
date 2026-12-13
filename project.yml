@@ -1,0 +1,38 @@
+# Xcode project for the app, made by xcodegen. Scripts/bundle generates it into build/ and builds it.
+# Building through Xcode is what produces the metadata that lets the Shortcuts app list the app's actions.
+# Package.swift next to this file stays the way to build and test the library on its own.
+name: BatteryMonitor
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settingGroups:
+  shared:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+targets:
+  BatteryKit:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/BatteryKit
+    settings:
+      groups: [shared]
+  BatteryMonitorApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/BatteryMonitor
+    dependencies:
+      - target: BatteryKit
+    settings:
+      groups: [shared]
+      base:
+        PRODUCT_NAME: Battery Monitor
+        PRODUCT_MODULE_NAME: BatteryMonitor
+        EXECUTABLE_NAME: BatteryMonitor
+        PRODUCT_BUNDLE_IDENTIFIER: local.battery-monitor
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: NO

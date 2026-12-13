@@ -53,6 +53,11 @@ default: output["activationPolicy"] = "unknown"
 }
 output["bundleIdentifier"] = running?.bundleIdentifier ?? ""
 
+// Where the notch ends on the main screen, if it has one: items left of this are hidden behind it.
+if let clear = NSScreen.main?.auxiliaryTopRightArea {
+    output["notchRight"] = Int(clear.minX)
+}
+
 let app = AXUIElementCreateApplication(pid)
 var items: [AXUIElement] = []
 if let extras = attribute(app, "AXExtrasMenuBar") {
