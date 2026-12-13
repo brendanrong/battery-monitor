@@ -38,7 +38,7 @@ Scripts/verify
 Scripts/verify --live-limit
 ```
 
-The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, runs the app for 70 seconds and draws the panel. The second also sets the limit to 80%, waits for charging to stop, and puts the limit back. Both write `build/verify-result.json`.
+The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, runs the app for 70 seconds and draws the panel. The second also sets the limit to 80%, reads it back, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. The first one presses the menu bar item, so the panel opens for a moment while it runs. Both write `build/verify-result.json`.
 
 ## Command line
 

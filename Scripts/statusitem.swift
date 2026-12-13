@@ -61,19 +61,30 @@ output["menuBarItems"] = items.map { item -> [String: Any] in
     ]
 }
 
-if press, let item = items.first {
-    let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
-    Thread.sleep(forTimeInterval: 1.0)
+func panelIsOpen() -> Bool {
     // A popover is not in the app's window list. It is the app's focused window while open.
     // Only its presence is checked: walking its contents takes focus and makes a transient popover close.
-    let foundOpen = attribute(app, kAXFocusedWindowAttribute) != nil
+    attribute(app, kAXFocusedWindowAttribute) != nil
         || !(attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).isEmpty
+}
+
+if press, let item = items.first {
+    let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    // Look straight away and keep looking for a second. The panel closes by design on any click
+    // elsewhere, so on a Mac that is in use it may only be open for a moment.
+    var foundOpen = false
+    for _ in 0..<10 where !foundOpen {
+        foundOpen = panelIsOpen()
+        if !foundOpen { Thread.sleep(forTimeInterval: 0.1) }
+    }
     output["panel"] = ["pressed": pressed, "foundOpen": foundOpen]
-    // Press again so the screen is left as it was.
-    _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
-    Thread.sleep(forTimeInterval: 1.0)
-    output["closedAgain"] = attribute(app, kAXFocusedWindowAttribute) == nil
-        && (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).isEmpty
+    Thread.sleep(forTimeInterval: 0.4)
+    // Press again only if it is still open, so the screen is left as it was.
+    if panelIsOpen() {
+        _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+    output["closedAgain"] = !panelIsOpen()
 }
 
 let data = try JSONSerialization.data(withJSONObject: output, options: [.prettyPrinted, .sortedKeys])

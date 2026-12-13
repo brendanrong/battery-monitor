@@ -2,7 +2,8 @@
 """Checks the app against this Mac and writes build/verify-result.json.
 
   Scripts/verify               build, tests, bundle, readings against macOS tools, a 70 second app run, panel image
-  Scripts/verify --live-limit  also sets the macOS charge limit, watches charging stop, then puts the limit back
+  Scripts/verify --live-limit  also sets the macOS charge limit, reads it back, watches charging stop if the
+                               battery is charging above 80%, then puts the limit back
 
 Exit code is 0 only when every check passes.
 """
@@ -159,7 +160,7 @@ if BINARY.exists():
                 record("panel opens on a press",
                        bool(opened) and opened.get("visible") is True and opened.get("width") == 340 and panel.get("foundOpen") is True,
                        f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, seen from outside={panel.get('foundOpen')}" if opened else "the app never reported its panel open")
-                record("panel closes on a second press", closed and outside.get("closedAgain") is True,
+                record("panel closes again", closed and outside.get("closedAgain") is True,
                        f"app events {[e['event'] for e in events]}, gone from outside={outside.get('closedAgain')}")
             start = cpu_seconds(proc.pid)
             time.sleep(65)
@@ -199,27 +200,33 @@ if LIVE_LIMIT and BINARY.exists():
     reg = ioreg()
     target = 80
     if before is None:
-        record("live charge limit", False, "could not read the current limit")
-    elif not reg["ExternalConnected"] or not reg["IsCharging"] or reg["CurrentCapacity"] <= target or before != 100:
-        skip("live charge limit", f"needs the adapter, a battery that is charging, charge above {target}% and the limit off "
-                                  f"(plugged={reg['ExternalConnected']}, charging={reg['IsCharging']}, "
-                                  f"charge={reg['CurrentCapacity']}%, limit={before})")
+        record("charge limit set and read back", False, "could not read the current limit")
+    elif before != 100:
+        skip("charge limit set and read back", f"a limit of {before}% is already set, so this check leaves it alone")
     else:
         try:
             setter = run([str(BINARY), "--limit", str(target)])
             applied = limit_state()
-            stopped_after = None
-            for second in range(0, 91, 3):
-                if not ioreg()["IsCharging"] and "not charging" in subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout:
-                    stopped_after = second
-                    break
-                time.sleep(3)
-            record("live charge limit", setter.returncode == 0 and applied == target and stopped_after is not None,
-                   f"was charging at {reg['CurrentCapacity']}%, set {target}%, read back {applied}%, "
-                   f"charging stopped after about {stopped_after} s")
+            record("charge limit set and read back", setter.returncode == 0 and applied == target,
+                   f"set {target}% through the app, macOS reports {applied}%")
             rejected = run([str(BINARY), "--limit", "50"])
-            record("live charge limit rejects 50%", rejected.returncode != 0 and limit_state() == target,
+            record("charge limit rejects 50%", rejected.returncode != 0 and limit_state() == target,
                    (rejected.stderr.strip() or "no message")[:160])
+            # Charging can only be seen to stop if the battery was charging above the limit to begin with.
+            if reg["ExternalConnected"] and reg["IsCharging"] and reg["CurrentCapacity"] > target:
+                stopped_after = None
+                for second in range(0, 91, 3):
+                    batt = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
+                    if not ioreg()["IsCharging"] and "not charging" in batt:
+                        stopped_after = second
+                        break
+                    time.sleep(3)
+                record("charging stops at the limit", stopped_after is not None,
+                       f"was charging at {reg['CurrentCapacity']}%, stopped about {stopped_after} s after the limit was set")
+            else:
+                skip("charging stops at the limit",
+                     f"the battery was not charging above {target}% when the check ran "
+                     f"(plugged={reg['ExternalConnected']}, charging={reg['IsCharging']}, charge={reg['CurrentCapacity']}%)")
         finally:
             restore = run([str(BINARY), "--limit", "off"])
             after = limit_state()
