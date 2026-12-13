@@ -34,10 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         statusItem = item
 
-        let panel = PanelView(model: model) { [weak self] in self?.openDashboard() }
-        let host = NSHostingController(rootView: panel.frame(width: PanelView.width))
-        host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
+        popover.contentViewController = Self.emptyController()
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
@@ -94,6 +91,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
+    /// The panel is built each time it opens and dropped when it closes, so nothing in it runs while hidden.
+    private func makePanel() -> NSViewController {
+        let panel = PanelView(model: model) { [weak self] in self?.openDashboard() }
+        let host = NSHostingController(rootView: panel.frame(width: PanelView.width))
+        host.sizingOptions = .preferredContentSize
+        return host
+    }
+
+    private static func emptyController() -> NSViewController {
+        let controller = NSViewController()
+        controller.view = NSView()
+        return controller
+    }
+
     @objc private func statusItemPressed(_ sender: Any?) {
         if NSApplication.shared.currentEvent?.type == .rightMouseUp {
             showMenu()
@@ -116,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if popover.isShown {
             popover.performClose(sender)
         } else if let button = statusItem?.button {
+            popover.contentViewController = makePanel()
             // Size the panel to its content first, so it opens at full size instead of growing into it.
             if let view = popover.contentViewController?.view {
                 view.layoutSubtreeIfNeeded()
@@ -135,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // Throw the panel's views away. A hidden panel that is merely told to pause can keep animating,
+        // because a view that is off screen does not always receive the change.
+        popover.contentViewController = Self.emptyController()
         model.setPanelVisible(false)
         Trace.event("panelClosed")
     }
@@ -169,6 +184,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func windowWillClose(_ notification: Notification) {
         model.setDashboardVisible(false)
         Trace.event("dashboardClosed")
+        // Let go of the window once it has finished closing, so its views stop too. It is rebuilt when next opened.
+        DispatchQueue.main.async { [weak self] in
+            self?.dashboard?.delegate = nil
+            self?.dashboard = nil
+        }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        model.setDashboardVisible(false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        model.setDashboardVisible(true)
     }
 }
 

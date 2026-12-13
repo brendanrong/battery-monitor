@@ -209,7 +209,7 @@ private struct OverviewPage: View {
                                              limit: model.limit?.isLimited == true ? Double(model.limit!.limit) : nil)
                             }
                             Card(title: "Battery temperature") {
-                                HistoryChart(samples: model.samples, value: { $0.tempC }, unit: "°", color: .orange, fit: true)
+                                HistoryChart(samples: model.samples, value: { $0.tempC }, unit: "°", color: FlowRenderer.temperatureColor, fit: true)
                             }
                             energy
                         }

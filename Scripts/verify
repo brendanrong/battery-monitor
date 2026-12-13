@@ -333,7 +333,7 @@ if BINARY.exists():
         if name == "dashboard" and ok:
             rows = pixels(image)
             lines = {"charge line (green)": near(rows, (64, 194, 117)), "power line (amber)": near(rows, (245, 173, 46)),
-                     "temperature line (orange)": near(rows, (255, 149, 0))}
+                     "temperature line (orange)": near(rows, (250, 133, 36))}
             ok = all(count >= 150 for count in lines.values())
             detail += f"; chart pixels found: {lines}"
         record(f"{name} draws", ok, detail)

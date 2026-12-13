@@ -120,6 +120,7 @@ struct FlowRenderer {
     static let adapterColor = Color(red: 0.96, green: 0.68, blue: 0.18)
     static let batteryColor = Color(red: 0.25, green: 0.76, blue: 0.46)
     static let macColor = Color(red: 0.36, green: 0.57, blue: 0.98)
+    static let temperatureColor = Color(red: 0.98, green: 0.52, blue: 0.14)
 
     /// How fully a stream is shown: it fades in over its first watt.
     private func presence(_ watts: Double) -> CGFloat {
