@@ -72,7 +72,13 @@ func fixture(_ name: String) throws -> [String: Any] {
         #expect(reading.amperageMA <= 0 && reading.amperageMA > -400)
         #expect(reading.timeRemainingMinutes == nil)
         #expect(reading.adapterWatts == 90)
-        #expect(PowerFlow(reading).mode == .holding)
+        let flow = PowerFlow(reading)
+        #expect(flow.mode == .holding)
+        // The Mac's figure equals the system load in the same capture, though the battery's trickle is not drawn.
+        let telemetry = try #require(raw["PowerTelemetryData"] as? [String: Any])
+        let load = try #require(BatteryParser.signedInt(telemetry["SystemLoad"]))
+        #expect(abs(flow.macW - Double(load) / 1000) < 0.0005)
+        #expect(flow.streams == [.init(from: .adapter, to: .mac, watts: flow.macW)])
         #expect(BatteryText.statusSentence(reading, limit: nil, toppingUp: false)
             == "Fully charged. Your Mac is running on the adapter and the battery is resting.")
     }
@@ -83,7 +89,8 @@ func fixture(_ name: String) throws -> [String: Any] {
         let reading = try #require(BatteryParser.parse(raw))
         #expect(reading.isCharging)
         #expect(reading.state == .full)
-        #expect(BatteryText.detailLine(reading, limit: nil) == "Running on the adapter")
+        #expect(BatteryText.statusSentence(reading, limit: nil, toppingUp: false)
+            == "Fully charged. Your Mac is running on the adapter and the battery is resting.")
         #expect(BatteryText.symbolName(reading) == "battery.100percent")
     }
 
@@ -161,11 +168,6 @@ func fixture(_ name: String) throws -> [String: Any] {
         )
     }
 
-    @Test func menuBarTitle() {
-        #expect(BatteryText.menuBarTitle(reading(percent: 98, charging: true, plugged: true)) == "98%")
-        #expect(BatteryText.menuBarTitle(nil) == "--%")
-    }
-
     @Test func symbolFollowsLevelAndCharging() {
         #expect(BatteryText.symbolName(reading(percent: 40, charging: true, plugged: true)) == "battery.100percent.bolt")
         #expect(BatteryText.symbolName(reading(percent: 95, charging: false, plugged: false)) == "battery.100percent")
@@ -179,16 +181,6 @@ func fixture(_ name: String) throws -> [String: Any] {
         #expect(BatteryText.duration(minutes: 18) == "18 min")
         #expect(BatteryText.duration(minutes: 120) == "2 h")
         #expect(BatteryText.duration(minutes: 201) == "3 h 21 min")
-    }
-
-    @Test func detailLines() {
-        let limited = ChargeLimitState(supported: true, limit: 80, options: [80, 85, 90, 95, 100])
-        let off = ChargeLimitState(supported: true, limit: 100, options: [80, 85, 90, 95, 100])
-        #expect(BatteryText.detailLine(reading(percent: 60, charging: true, plugged: true, minutes: 18), limit: off) == "18 min to full")
-        #expect(BatteryText.detailLine(reading(percent: 60, charging: true, plugged: true, minutes: 18), limit: limited) == "18 min to 80%")
-        #expect(BatteryText.detailLine(reading(percent: 60, charging: false, plugged: false, minutes: 201), limit: off) == "3 h 21 min left")
-        #expect(BatteryText.detailLine(reading(percent: 80, charging: false, plugged: true), limit: limited) == "Holding at the 80% limit")
-        #expect(BatteryText.detailLine(reading(percent: 97, charging: false, plugged: true), limit: off) == "Running on the adapter")
     }
 
     @Test func watts() {

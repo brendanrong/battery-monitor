@@ -17,10 +17,13 @@ import Testing
     }
 
     @Test func holdingSendsEverythingToTheMac() {
+        // 0.4 W trickles into the battery, too little to draw. The Mac gets the rest.
         let flow = PowerFlow(adapterW: 42, batteryW: 0.4, plugged: true)
         #expect(flow.mode == .holding)
-        #expect(flow.macW == 42)
-        #expect(flow.streams == [.init(from: .adapter, to: .mac, watts: 42)])
+        #expect(abs(flow.macW - 41.6) < 0.0001)
+        #expect(flow.streams == [.init(from: .adapter, to: .mac, watts: flow.macW)])
+        // A trickle out of the battery adds to what the Mac uses.
+        #expect(abs(PowerFlow(adapterW: 60, batteryW: -0.826, plugged: true).macW - 60.826) < 0.0001)
     }
 
     @Test func aTrickleEitherWayStillCountsAsHolding() {
@@ -148,11 +151,29 @@ import Testing
 
     @Test func unpluggingPutsTheOldLimitBack() {
         let running = TopUpState(active: true, previousLimit: 85)
-        let stillPlugged = TopUpPolicy.onReading(running, plugged: true, currentLimit: 100)
-        #expect(stillPlugged.0 == running && stillPlugged.1 == .none)
-        let unplugged = TopUpPolicy.onReading(running, plugged: false, currentLimit: 100)
+        let onPower = TopUpPolicy.onReading(running, plugged: true, currentLimit: 100)
+        #expect(onPower.0 == TopUpState(active: true, previousLimit: 85, pluggedSinceStart: true))
+        #expect(onPower.1 == .none)
+        let unplugged = TopUpPolicy.onReading(onPower.0, plugged: false, currentLimit: 100)
         #expect(unplugged.0 == TopUpState(active: false, previousLimit: 85))
         #expect(unplugged.1 == .setLimit(85))
+    }
+
+    @Test func aTopUpStartedUnpluggedWaitsForTheNextCharge() {
+        // Started on battery, say by a schedule the night before a trip: it must not end straight away.
+        let started = TopUpPolicy.start(TopUpState(), currentLimit: 80).0
+        let stillUnplugged = TopUpPolicy.onReading(started, plugged: false, currentLimit: 100)
+        #expect(stillUnplugged.0 == started && stillUnplugged.1 == .none)
+        let charging = TopUpPolicy.onReading(stillUnplugged.0, plugged: true, currentLimit: 100)
+        #expect(charging.0.active && charging.0.pluggedSinceStart)
+        let leaving = TopUpPolicy.onReading(charging.0, plugged: false, currentLimit: 100)
+        #expect(leaving.0.active == false && leaving.1 == .setLimit(80))
+    }
+
+    @Test func aSavedTopUpFromBeforeThisFieldStillLoads() throws {
+        let old = Data(#"{"topUp": {"active": true, "previousLimit": 85}, "tasks": [], "runs": []}"#.utf8)
+        let state = try JSONDecoder().decode(AppState.self, from: old)
+        #expect(state.topUp == TopUpState(active: true, previousLimit: 85, pluggedSinceStart: false))
     }
 
     @Test func stoppingByHandPutsTheOldLimitBack() {

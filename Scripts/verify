@@ -246,7 +246,9 @@ else:
                f"ioreg: SystemPowerIn {adapter:.2f} BatteryPower {t['BatteryPower']:.2f} SystemLoad {t['SystemLoad']:.2f} W; largest gap {worst:.2f} W")
         into_mac = sum(st["watts"] for st in flow["streams"] if st["to"] == "mac")
         out_of_adapter = sum(st["watts"] for st in flow["streams"] if st["from"] == "adapter")
-        record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (flow["adapterW"] < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= 0.02),
+        # While holding, a battery trickle under 1.5 W is not drawn, so the one stream can differ from the adapter by that much.
+        slack = 1.5 if flow["mode"] == "holding" else 0.02
+        record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (flow["adapterW"] < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= slack),
                f"streams into the Mac {into_mac:.2f} W against {flow['macW']} W, out of the adapter {out_of_adapter:.2f} W against {flow['adapterW']} W")
     limit = mine.get("limit") or {}
     record("charge limit readable", limit.get("supported") is True and 100 in limit.get("options", []),
@@ -272,7 +274,7 @@ if BINARY.exists():
             return "charging", {"adapter>battery": battery, "adapter>mac": adapter - battery}
         if battery <= -1.5:
             return "chargerTooWeak", {"adapter>mac": adapter, "battery>mac": -battery}
-        return "holding", {"adapter>mac": adapter}
+        return "holding", {"adapter>mac": adapter - battery}
 
     wanted_states = {"charging": expected("charging"), "holding": expected("full"), "battery": expected("discharging"),
                      "weak": ("chargerTooWeak", {"adapter>mac": 29.6, "battery>mac": 8.2})}
@@ -535,27 +537,20 @@ if LIVE_LIMIT and BINARY.exists():
                 saved = json.loads((HOME / "state.json").read_text())
                 outcomes = [r["outcome"] for r in saved.get("runs", [])]
                 record("a top up task due at launch runs", outcomes == ["Done"], f"task outcomes {outcomes}")
-                if plugged:
-                    during, state = limit_state()
-                    record("the task's top up holds while plugged in", during == 100 and state["active"] is True, f"limit {during}, top up state {state}")
-                    run([str(BINARY), "--topup", "stop"])
-                else:
-                    # On battery the app must notice the top up and put the limit back by itself.
-                    time.sleep(14)
-                    back, state = limit_state()
-                    record("on battery the running app ends the top up itself", back == target and state["active"] is False,
-                           f"limit {back}, top up state {state}")
-                # Start a top up from outside while the app runs. The app has to pick it up.
+                # The top up holds whether or not the Mac is plugged in: started on battery, it waits for the next charge.
+                time.sleep(12)
+                during, state = limit_state()
+                record("the task's top up holds", during == 100 and state["active"] is True,
+                       f"limit {during}, top up state {state}, plugged={plugged}")
+                run([str(BINARY), "--topup", "stop"])
+                time.sleep(12)
+                # Start a top up from outside while the app runs. The app has to pick it up and keep it.
                 run([str(BINARY), "--topup", "start"])
-                time.sleep(14)
+                time.sleep(12)
                 seen_limit, state = limit_state()
-                if plugged:
-                    record("a top up started from outside is kept by the running app", seen_limit == 100 and state["active"] is True,
-                           f"limit {seen_limit}, top up state {state}")
-                    run([str(BINARY), "--topup", "stop"])
-                else:
-                    record("a top up started from outside is ended by the running app on battery", seen_limit == target and state["active"] is False,
-                           f"limit {seen_limit}, top up state {state}")
+                record("a top up started from outside is kept by the running app", seen_limit == 100 and state["active"] is True,
+                       f"limit {seen_limit}, top up state {state}, plugged={plugged}")
+                run([str(BINARY), "--topup", "stop"])
             finally:
                 stop(app)
         finally:

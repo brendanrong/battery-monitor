@@ -6,10 +6,21 @@ import Foundation
 public struct TopUpState: Codable, Equatable, Sendable {
     public var active: Bool
     public var previousLimit: Int
+    /// Whether the Mac has been on the adapter since the top up began. Unplugging only ends a top up
+    /// after that, so one started while unplugged waits for the next charge instead of ending at once.
+    public var pluggedSinceStart: Bool
 
-    public init(active: Bool = false, previousLimit: Int = 100) {
+    public init(active: Bool = false, previousLimit: Int = 100, pluggedSinceStart: Bool = false) {
         self.active = active
         self.previousLimit = previousLimit
+        self.pluggedSinceStart = pluggedSinceStart
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        active = try values.decodeIfPresent(Bool.self, forKey: .active) ?? false
+        previousLimit = try values.decodeIfPresent(Int.self, forKey: .previousLimit) ?? 100
+        pluggedSinceStart = try values.decodeIfPresent(Bool.self, forKey: .pluggedSinceStart) ?? false
     }
 }
 
@@ -30,13 +41,19 @@ public enum TopUpPolicy {
         return (TopUpState(active: false, previousLimit: state.previousLimit), .setLimit(state.previousLimit))
     }
 
-    /// Called on every reading. Unplugging ends the top up. A limit set by hand in the meantime wins.
+    /// Called on every reading. Unplugging after a spell on the adapter ends the top up.
+    /// A limit set by hand in the meantime wins.
     public static func onReading(_ state: TopUpState, plugged: Bool, currentLimit: Int) -> (TopUpState, TopUpAction) {
         guard state.active else { return (state, .none) }
         if currentLimit < 100 {
             return (TopUpState(active: false, previousLimit: state.previousLimit), .none)
         }
-        return plugged ? (state, .none) : stop(state)
+        if plugged {
+            var seen = state
+            seen.pluggedSinceStart = true
+            return (seen, .none)
+        }
+        return state.pluggedSinceStart ? stop(state) : (state, .none)
     }
 }
 

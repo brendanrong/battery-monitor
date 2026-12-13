@@ -17,7 +17,7 @@ Stream thickness is watts, on a fixed scale where the full height is 90 W. A str
 
 The four shapes: charging (the adapter feeds the battery and the Mac), holding (the adapter feeds the Mac, the battery rests), on battery, and charger too weak (the battery covers what the adapter cannot).
 
-The numbers are macOS's own power telemetry: adapter power in, battery power, and system load, which add up. macOS refreshes them every so often, not continuously, so the numbers step instead of gliding. The drifting light shows direction and rate, not second-by-second change.
+The numbers are macOS's own power telemetry: adapter power in, battery power, and system load, which add up. A battery flow under 1.5 W is treated as resting and not drawn, so while holding, the single stream shows the system load and can differ from the adapter figure by up to that much. macOS refreshes them every so often, not continuously, so the numbers step instead of gliding. The drifting light shows direction and rate, not second-by-second change.
 
 The flow does not split the Mac's use into chip and everything else. The chip's CPU energy counters read zero for a normal user on macOS 27.
 
@@ -25,7 +25,7 @@ The flow does not split the Mac's use into chip and everything else. The chip's 
 
 The app sets the same limit as System Settings > Battery > Charging. macOS enforces it in firmware, so it holds while the Mac sleeps and while this app is closed. It needs no admin rights and installs nothing.
 
-Top Up lifts the limit to 100% once and puts it back when the Mac is unplugged. The app has to be running to put it back.
+Top Up lifts the limit to 100% once and puts it back when the Mac is unplugged after charging. Started while unplugged, for example by a schedule the night before a trip, it waits for the next charge. The app has to be running to put the limit back.
 
 The app does not write SMC keys. On this Mac the classic charge-stop keys are missing, and the newer limit keys refuse a normal user. The open-source `batt` project reports that macOS 27 reserves them for Apple's own software, even for root. That was not tested here. It rules out limits below 80%, discharging on the adapter, calibration, sailing mode, pausing for heat and MagSafe light control.
 
@@ -73,7 +73,7 @@ Scripts/verify
 Scripts/verify --live-limit
 ```
 
-The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app twice (about four minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`.
+The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app several times (about five minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`.
 
 Settings, schedules and history saved during the checks go to a temporary folder. Two things still go to the app's own macOS preferences: where its menu bar item sits and where its window was.
 

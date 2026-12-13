@@ -46,6 +46,8 @@ final class BatteryModel {
     @ObservationIgnored private var stateStamp: Date?
     @ObservationIgnored private var settingsStamp: Date?
     @ObservationIgnored private var mayPrompt = false
+    /// Counts limit changes, so a limit read that started before a change is not applied after it.
+    @ObservationIgnored private var limitGeneration = 0
 
     private static let chartWindow: TimeInterval = 24 * 3600
     private static let retention: TimeInterval = 7 * 24 * 3600
@@ -217,9 +219,12 @@ final class BatteryModel {
 
     func refreshLimit() {
         let limiter = limiter
+        let generation = limitGeneration
         Task.detached(priority: .utility) {
             guard let state = try? limiter.state() else { return }
             await MainActor.run {
+                // A limit change began while this read was under way: what it read is already out of date.
+                guard generation == self.limitGeneration, !self.limitBusy else { return }
                 self.limit = state
                 // Tasks wait for the limit to be known. Run any that are due now that it is.
                 self.runDueTasks(now: Date())
@@ -229,6 +234,7 @@ final class BatteryModel {
 
     /// The limit the user picks by hand. It ends any top up, since the choice is newer.
     func setLimit(_ percent: Int) {
+        syncFromDisk()
         if state.topUp.active {
             state.topUp.active = false
             saveState()
@@ -237,6 +243,7 @@ final class BatteryModel {
     }
 
     func startTopUp() {
+        syncFromDisk()
         guard let limit else { return }
         let (topUp, action) = TopUpPolicy.start(state.topUp, currentLimit: limit.limit)
         state.topUp = topUp
@@ -245,6 +252,7 @@ final class BatteryModel {
     }
 
     func stopTopUp() {
+        syncFromDisk()
         let (topUp, action) = TopUpPolicy.stop(state.topUp)
         state.topUp = topUp
         saveState()
@@ -253,6 +261,7 @@ final class BatteryModel {
 
     private func applyLimit(_ percent: Int, then: (@MainActor (String?) -> Void)? = nil) {
         limitBusy = true
+        limitGeneration += 1
         limitMessage = nil
         let limiter = limiter
         Task.detached(priority: .userInitiated) {
@@ -316,16 +325,19 @@ final class BatteryModel {
     // MARK: Schedule
 
     func addTask(_ task: ScheduledTask) {
+        syncFromDisk()
         state.tasks.append(task)
         saveState()
     }
 
     func removeTask(_ id: UUID) {
+        syncFromDisk()
         state.tasks.removeAll { $0.id == id }
         saveState()
     }
 
     func setTask(_ id: UUID, enabled: Bool) {
+        syncFromDisk()
         guard let index = state.tasks.firstIndex(where: { $0.id == id }) else { return }
         state.tasks[index].enabled = enabled
         saveState()
@@ -363,6 +375,7 @@ final class BatteryModel {
     }
 
     private func record(_ summary: String, at date: Date, outcome: String) {
+        syncFromDisk()
         state.runs.insert(ScheduleRun(taskSummary: summary, at: date, outcome: outcome), at: 0)
         state.runs = Array(state.runs.prefix(30))
         saveState()
@@ -390,6 +403,8 @@ final class BatteryModel {
     }
 
     /// The command line and the Shortcuts actions change the saved files while the app runs. Pick those up.
+    /// This runs on every refresh and before every change the app makes itself, so the app never saves over
+    /// a change it has not read.
     private func syncFromDisk() {
         let stateNow = Self.stamp(AppPaths.state)
         if stateNow != stateStamp {

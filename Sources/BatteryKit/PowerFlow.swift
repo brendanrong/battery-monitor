@@ -41,7 +41,7 @@ public struct PowerFlow: Equatable, Sendable {
         self.batteryW = batteryW
         if adapter < Self.restingBand {
             mode = .onBattery
-            macW = max(0, -batteryW)
+            macW = max(0, adapter - batteryW)
             streams = [Stream(from: .battery, to: .mac, watts: macW)]
         } else if batteryW >= Self.restingBand {
             mode = .charging
@@ -58,9 +58,11 @@ public struct PowerFlow: Equatable, Sendable {
                 Stream(from: .battery, to: .mac, watts: -batteryW),
             ]
         } else {
+            // The battery is resting, give or take a trickle too small to draw. The Mac's figure still counts it,
+            // so it stays equal to the system load macOS reports.
             mode = .holding
-            macW = adapter
-            streams = [Stream(from: .adapter, to: .mac, watts: adapter)]
+            macW = max(0, adapter - batteryW)
+            streams = [Stream(from: .adapter, to: .mac, watts: macW)]
         }
     }
 
