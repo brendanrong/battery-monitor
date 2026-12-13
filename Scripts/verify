@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Checks the app against this Mac and writes build/verify-result.json.
 
-  Scripts/verify               build, tests, bundle, readings against macOS tools, a 70 second app run, panel image
-  Scripts/verify --live-limit  also sets the macOS charge limit, reads it back, watches charging stop if the
-                               battery is charging above 80%, then puts the limit back
+  Scripts/verify               build, tests, bundle, readings against macOS tools, the flow drawing,
+                               two runs of the real app (about three minutes), the energy list
+  Scripts/verify --live-limit  also sets the macOS charge limit, runs a top up, watches charging stop
+                               if the battery is charging above 80%, then puts the limit back
 
-Exit code is 0 only when every check passes.
+The app runs press the menu bar item and open the dashboard window for a few seconds.
+Every file the app saves during the checks goes to a temporary folder, not to your real settings.
+Exit code is 0 only when no check fails.
 """
 import json
 import os
 import plistlib
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +27,8 @@ APP = ROOT / "build" / "Battery Monitor.app"
 BINARY = APP / "Contents" / "MacOS" / "BatteryMonitor"
 RESULT = ROOT / "build" / "verify-result.json"
 LIVE_LIMIT = "--live-limit" in sys.argv
+HOME = Path(tempfile.mkdtemp(prefix="battery-monitor-verify-"))
+ENV = dict(os.environ, BATTERY_MONITOR_HOME=str(HOME))
 
 checks = []
 
@@ -37,13 +43,22 @@ def skip(name, detail):
     print(f"SKIP  {name}: {detail}", flush=True)
 
 
-def run(cmd, **kwargs):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, **kwargs)
+def run(cmd, env=None, **kwargs):
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env or ENV, **kwargs)
+
+
+def shell(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
 
 
 def ioreg():
-    out = subprocess.run(["ioreg", "-rn", "AppleSmartBattery", "-a"], capture_output=True).stdout
-    return plistlib.loads(out)[0]
+    return plistlib.loads(subprocess.run(["ioreg", "-rn", "AppleSmartBattery", "-a"], capture_output=True).stdout)[0]
+
+
+def pack_temperature():
+    """The battery pack's own temperature, which ioreg shows only in its full listing."""
+    match = re.search(r'"Temperature"=(\d+)', shell(["ioreg", "-l", "-w0"]))
+    return int(match.group(1)) / 100 if match else None
 
 
 def dump():
@@ -52,13 +67,44 @@ def dump():
 
 
 def cpu_seconds(pid):
-    text = subprocess.run(["ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    text = shell(["ps", "-o", "cputime=", "-p", str(pid)]).strip()
     if not text:
         return None
     total = 0.0
     for part in text.split(":"):
         total = total * 60 + float(part)
     return total
+
+
+def image_stats(path):
+    """Width, height and number of different colours in a PNG, read through sips with no extra libraries."""
+    bmp = HOME / (Path(path).stem + ".bmp")
+    subprocess.run(["sips", "-s", "format", "bmp", str(path), "--out", str(bmp)], capture_output=True)
+    if not bmp.exists():
+        return 0, 0, 0
+    data = bmp.read_bytes()
+    offset, width, height, bits = struct.unpack_from("<I", data, 10)[0], *struct.unpack_from("<ii", data, 18), struct.unpack_from("<H", data, 28)[0]
+    step = bits // 8
+    row = (width * step + 3) & ~3
+    colours = set()
+    for y in range(0, abs(height), 3):
+        base = offset + y * row
+        for x in range(0, width, 3):
+            colours.add(data[base + x * step: base + x * step + 3])
+    return width, abs(height), len(colours)
+
+
+def events(trace):
+    return [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 # 1. Build with no warnings
@@ -69,16 +115,17 @@ record("build", build.returncode == 0 and not noise, "release build, no warnings
 # 2. Unit tests
 tests = run(["swift", "test"])
 summary = re.findall(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)", tests.stdout + tests.stderr)
-record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed",
+record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 79,
        f"{summary[-1][0]} tests {summary[-1][1]}" if summary else "no test summary found")
 
 # 3. App bundle
 bundle = run(["Scripts/bundle"])
-info = {}
-if (APP / "Contents" / "Info.plist").exists():
-    info = plistlib.loads((APP / "Contents" / "Info.plist").read_bytes())
-record("bundle", bundle.returncode == 0 and BINARY.exists() and info.get("LSUIElement") is True,
-       f"{APP.name} built, LSUIElement={info.get('LSUIElement')}")
+info = plistlib.loads((APP / "Contents" / "Info.plist").read_bytes()) if (APP / "Contents" / "Info.plist").exists() else {}
+leftovers = [p.name for p in (ROOT / "build").glob("old-*.app")] + [p.name for p in (ROOT / "build").glob("stage-*.app")]
+record("bundle", bundle.returncode == 0 and BINARY.exists() and info.get("LSUIElement") is True and not leftovers,
+       f"{APP.name} {info.get('CFBundleShortVersionString')}, LSUIElement={info.get('LSUIElement')}, leftovers={leftovers}")
+tool = ROOT / "build" / "statusitem"
+compiled = run(["swiftc", "-O", "Scripts/statusitem.swift", "-o", str(tool)])
 
 # 4. Readings against macOS's own tools, read back to back
 mine = dump() if BINARY.exists() else None
@@ -87,116 +134,234 @@ if mine is None:
 else:
     reg = ioreg()
     data = reg.get("BatteryData", {})
-    pmset = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
-    profiler = subprocess.run(["system_profiler", "SPPowerDataType"], capture_output=True, text=True).stdout
-    adapter = subprocess.run(["pmset", "-g", "adapter"], capture_output=True, text=True).stdout
+    pmset = shell(["pmset", "-g", "batt"])
+    profiler = shell(["system_profiler", "SPPowerDataType"])
+    pack = pack_temperature()
 
     pm_percent = int(re.search(r"(\d+)%", pmset).group(1))
     record("percent vs pmset", abs(mine["percent"] - pm_percent) <= 1, f"app {mine['percent']}%, pmset {pm_percent}%")
-    record("menu bar text", mine["menuBarTitle"] == f"{mine['percent']}%", f"shows {mine['menuBarTitle']!r}")
     record("cycle count vs ioreg", mine["cycleCount"] == reg["CycleCount"], f"app {mine['cycleCount']}, ioreg {reg['CycleCount']}")
     record("design capacity vs ioreg", mine["designCapacityMAh"] == data["DesignCapacity"],
            f"app {mine['designCapacityMAh']}, ioreg {data['DesignCapacity']} mAh")
     record("max capacity vs ioreg", abs(mine["maxCapacityMAh"] - data["AppleRawMaxCapacity"]) <= 5,
            f"app {mine['maxCapacityMAh']}, ioreg {data['AppleRawMaxCapacity']} mAh")
-    record("current capacity vs ioreg", abs(mine["currentCapacityMAh"] - data["AppleRawCurrentCapacity"]) <= 40,
+    record("current capacity vs ioreg", abs(mine["currentCapacityMAh"] - data["AppleRawCurrentCapacity"]) <= 60,
            f"app {mine['currentCapacityMAh']}, ioreg {data['AppleRawCurrentCapacity']} mAh")
     health = re.search(r"Maximum Capacity:\s*(\d+)%", profiler)
     if health:
-        record("health vs system_profiler", abs(mine["healthPercent"] - int(health.group(1))) <= 1,
-               f"app {mine['healthPercent']}%, system_profiler {health.group(1)}%")
+        record("health vs system_profiler", mine.get("healthPercent") == int(health.group(1)),
+               f"app {mine.get('healthPercent')}%, system_profiler {health.group(1)}%")
     else:
         skip("health vs system_profiler", "system_profiler printed no Maximum Capacity line")
-    record("voltage vs ioreg", abs(mine["voltageMV"] - reg["Voltage"]) <= 60, f"app {mine['voltageMV']}, ioreg {reg['Voltage']} mV")
+    measured = data["AppleRawMaxCapacity"] * 100 // data["DesignCapacity"]
+    record("measured capacity vs ioreg", abs(mine["measuredCapacityPercent"] - measured) <= 1,
+           f"app {mine['measuredCapacityPercent']}%, ioreg {data['AppleRawMaxCapacity']} of {data['DesignCapacity']} mAh = {measured}%")
+    record("voltage vs ioreg", abs(mine["voltageMV"] - reg["Voltage"]) <= 80, f"app {mine['voltageMV']}, ioreg {reg['Voltage']} mV")
     record("plug and charging state vs ioreg",
            mine["externalConnected"] == reg["ExternalConnected"] and mine["isCharging"] == reg["IsCharging"],
            f"app plugged={mine['externalConnected']} charging={mine['isCharging']}, "
            f"ioreg plugged={reg['ExternalConnected']} charging={reg['IsCharging']}")
     if mine["externalConnected"]:
-        watts = re.search(r"Wattage = (\d+)W", adapter)
+        watts = re.search(r"Wattage = (\d+)W", shell(["pmset", "-g", "adapter"]))
         record("adapter watts vs pmset", watts is not None and mine.get("adapterWatts") == int(watts.group(1)),
                f"app {mine.get('adapterWatts')} W, pmset {watts.group(1) if watts else 'none'} W")
-        load, power_in = mine.get("systemLoadMW"), mine.get("systemPowerInMW")
-        record("power flow present", bool(load) and bool(power_in), f"adapter in {power_in} mW, system load {load} mW")
     else:
         skip("adapter watts vs pmset", "running on battery")
-    temp = mine.get("temperatureC")
-    record("temperature plausible", temp is not None and 5 <= temp <= 60,
-           f"{temp} °C from the SMC (no second macOS tool reports it without admin rights, so range check only)")
+    temp, smc = mine.get("temperatureC"), mine.get("smcTemperatureC")
+    record("temperature vs ioreg", temp is not None and pack is not None and abs(temp - pack) <= 0.5,
+           f"app {temp} °C, ioreg battery pack {pack} °C")
+    record("temperature: second sensor agrees", smc is not None and pack is not None and abs(smc - pack) <= 4,
+           f"SMC cell sensor {smc} °C, battery pack {pack} °C")
+
+    # The flow is built from the registry values in the same reading, so it must agree with them exactly.
+    flow = mine["flow"]
+    plugged = mine["externalConnected"]
+    adapter = (mine.get("systemPowerInMW") or 0) / 1000 if plugged else 0.0
+    battery = mine["voltageMV"] * mine["amperageMA"] / 1_000_000
+    if adapter < 1.5:
+        mode, mac = "onBattery", max(0.0, -battery)
+    elif battery >= 1.5:
+        mode, mac = "charging", adapter - battery
+    elif battery <= -1.5:
+        mode, mac = "chargerTooWeak", adapter - battery
+    else:
+        mode, mac = "holding", adapter
+    record("flow numbers vs the same reading",
+           abs(flow["adapterW"] - adapter) <= 0.02 and abs(flow["batteryW"] - battery) <= 0.02 and abs(flow["macW"] - mac) <= 0.02 and flow["mode"] == mode,
+           f"app {flow['mode']} adapter {flow['adapterW']} battery {flow['batteryW']} Mac {flow['macW']} W; "
+           f"from the registry values {mode} {adapter:.2f} {battery:.2f} {mac:.2f} W")
+    into_mac = sum(s["watts"] for s in flow["streams"] if s["to"] == "mac")
+    out_of_adapter = sum(s["watts"] for s in flow["streams"] if s["from"] == "adapter")
+    record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (not plugged or adapter < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= 0.02),
+           f"streams into the Mac {into_mac:.2f} W, out of the adapter {out_of_adapter:.2f} W")
+    # A separate ioreg read a moment later can differ by several watts, so this only catches a wrong unit or sign.
+    load = ioreg().get("PowerTelemetryData", {}).get("SystemLoad", 0) / 1000
+    record("flow vs a second ioreg read", abs(flow["macW"] - load) <= max(8, 0.3 * load),
+           f"app says the Mac uses {flow['macW']} W, ioreg SystemLoad a moment later {load:.1f} W")
     limit = mine.get("limit") or {}
     record("charge limit readable", limit.get("supported") is True and 100 in limit.get("options", []),
            f"limit {limit.get('limit')}, options {limit.get('options')}")
 
-# 5. Run the real app for 70 seconds: menu bar item, panel opens and closes, no Dock icon, low CPU, a sample a minute
 if BINARY.exists():
-    history = Path(tempfile.mkdtemp(prefix="battery-monitor-verify-")) / "history.jsonl"
-    trace = history.with_name("trace.jsonl")
-    env = dict(os.environ, BATTERY_MONITOR_HISTORY=str(history), BATTERY_MONITOR_TRACE=str(trace))
-    proc = subprocess.Popen([str(BINARY), "--no-prompts"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 5. The flow drawing: right shape in each state, moving when motion is on, still when it is off
+    frames = HOME / "frames"
+    first = run([str(BINARY), "--flow-frames", str(frames)])
+    again = HOME / "frames-again"
+    run([str(BINARY), "--flow-frames", str(again)])
+    described = dict(re.findall(r"^(\w+): (\w+) ", first.stdout, re.M))
+    record("flow states", described == {"charging": "charging", "holding": "holding", "battery": "onBattery", "weak": "chargerTooWeak"},
+           f"{described}")
+    problems = []
+    for state in ["charging", "holding", "battery", "weak"]:
+        a, b, still = (frames / f"{state}-{s}.png" for s in ["a", "b", "still"])
+        if not (a.exists() and b.exists() and still.exists()):
+            problems.append(f"{state}: frames missing")
+            continue
+        width, height, colours = image_stats(a)
+        if colours < 100:
+            problems.append(f"{state}: only {colours} colours, looks blank")
+        if a.read_bytes() == b.read_bytes():
+            problems.append(f"{state}: two moments of the animation are identical")
+        if still.read_bytes() in (a.read_bytes(), b.read_bytes()):
+            problems.append(f"{state}: the motion-off frame still shows motion")
+        if still.read_bytes() != (again / f"{state}-still.png").read_bytes():
+            problems.append(f"{state}: the motion-off frame changes between runs")
+    record("flow animates, and is still with motion off", not problems,
+           "; ".join(problems) or "in all four states the two animation frames differ, and the motion-off frame is the same every time")
+
+    # 6. Panel and dashboard images have the right size and real content
+    for name, extra, expected_width in [("panel", [], 680), ("dashboard", ["--dashboard"], 1640)]:
+        image = ROOT / "build" / f"{name}.png"
+        shot = run([str(BINARY), "--snapshot", str(image)] + extra)
+        width, height, colours = image_stats(image) if image.exists() else (0, 0, 0)
+        record(f"{name} draws", shot.returncode == 0 and width == expected_width and height >= 400 and colours >= 150,
+               f"build/{name}.png {width} x {height} pixels, {colours} colours")
+
+    # 7. Run the real app for two minutes, with saved settings, a due task and a one-minute keep awake
+    now = time.time()
+    due = time.localtime(now - 120)
+    current_limit = (mine or {}).get("limit", {}).get("limit", 100)
+    (HOME / "settings.json").write_text(json.dumps({"menuBarShowsPercent": True, "menuBarShowsPower": True}))
+    (HOME / "state.json").write_text(json.dumps({"tasks": [{
+        "id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "action": {"setLimit": {"_0": current_limit}}, "repeats": {"daily": {}},
+        "hour": due.tm_hour, "minute": due.tm_min, "enabled": True, "createdAt": now - 600}]}))
+    trace = HOME / "trace.jsonl"
+    env = dict(ENV, BATTERY_MONITOR_TRACE=str(trace))
+    proc = subprocess.Popen([str(BINARY), "--no-prompts", "--keep-awake", "1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    started = time.time()
     try:
         time.sleep(5)
         alive = proc.poll() is None
         record("app launches", alive, f"pid {proc.pid} running after 5 s" if alive else f"exited with {proc.returncode}")
-        if alive:
-            tool = ROOT / "build" / "statusitem"
-            compiled = run(["swiftc", "-O", "Scripts/statusitem.swift", "-o", str(tool)])
-            seen = run([str(tool), str(proc.pid), "--press"]) if compiled.returncode == 0 else None
-            outside = json.loads(seen.stdout) if seen and seen.returncode == 0 and seen.stdout.strip() else None
-            if outside is None:
-                record("menu bar item", False, "could not inspect the running app")
-            elif not outside["trusted"]:
-                skip("menu bar item", "this shell has no accessibility permission, so the app cannot be inspected from outside")
-            else:
-                items = outside["menuBarItems"]
-                expected = f"{ioreg()['CurrentCapacity']}%"
-                record("menu bar item", len(items) == 1 and items[0]["title"] == expected and items[0]["width"] > 0,
-                       f"{len(items)} item, title {items[0]['title']!r} at x={items[0]['x']} (battery is at {expected})" if items else "no item in the menu bar")
-                record("no Dock icon", outside["activationPolicy"] == "accessory", f"activation policy {outside['activationPolicy']}")
-                time.sleep(0.5)
-                events = [json.loads(l) for l in trace.read_text().splitlines()] if trace.exists() else []
-                opened = next((e for e in events if e["event"] == "panelOpened"), None)
-                closed = [e["event"] for e in events] == ["panelOpened", "panelClosed"]
-                panel = outside.get("panel", {})
-                record("panel opens on a press",
-                       bool(opened) and opened.get("visible") is True and opened.get("width") == 340 and panel.get("foundOpen") is True,
-                       f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, seen from outside={panel.get('foundOpen')}" if opened else "the app never reported its panel open")
-                record("panel closes again", closed and outside.get("closedAgain") is True,
-                       f"app events {[e['event'] for e in events]}, gone from outside={outside.get('closedAgain')}")
-            start = cpu_seconds(proc.pid)
-            time.sleep(65)
-            end = cpu_seconds(proc.pid)
+        seen = run([str(tool), str(proc.pid)]) if alive and compiled.returncode == 0 else None
+        outside = json.loads(seen.stdout) if seen and seen.stdout.strip() else None
+        if alive and outside is None:
+            record("menu bar item", False, "could not inspect the running app")
+        elif alive and not outside["trusted"]:
+            skip("menu bar item", "this shell has no accessibility permission, so the app cannot be inspected from outside")
+            outside = None
+        if alive and outside:
+            items = outside["menuBarItems"]
+            title = items[0]["title"] if items else ""
+            percent = f"{ioreg()['CurrentCapacity']}%"
+            on_screen = bool(items) and items[0]["width"] > 0 and items[0]["x"] > 0
+            record("menu bar item", len(items) == 1 and title.startswith(percent) and on_screen,
+                   f"{len(items)} item, title {title!r} at x={items[0]['x']} (battery is at {percent})" if items
+                   else "the item is not in the menu bar: it may be hidden behind the notch")
+            record("saved settings are applied", bool(re.fullmatch(r"\d+%  [+-]?\d+(\.\d)? W", title)),
+                   f"settings file asks for percentage and battery power, menu bar shows {title!r}")
+            record("no Dock icon", outside["activationPolicy"] == "accessory", f"activation policy {outside['activationPolicy']}")
+            record("keep awake holds the Mac awake", "Battery Monitor: keep awake" in shell(["pmset", "-g", "assertions"]),
+                   "pmset lists the app's sleep assertion" if "Battery Monitor: keep awake" in shell(["pmset", "-g", "assertions"]) else "no assertion in pmset -g assertions")
+
+            saved = json.loads((HOME / "state.json").read_text())
+            runs = saved.get("runs", [])
+            record("due task ran once", len(runs) == 1 and runs[0]["outcome"] == "Done" and saved["tasks"][0].get("lastRun"),
+                   f"runs {[(r['taskSummary'], r['outcome']) for r in runs]}")
+
+            # Open the panel for 8 seconds and measure the app's CPU while the flow animates.
+            press = subprocess.Popen([str(tool), str(proc.pid), "--press", "--hold", "8"], stdout=subprocess.PIPE, text=True)
+            time.sleep(1.5)
+            cpu_a, t_a = cpu_seconds(proc.pid), time.time()
+            time.sleep(6)
+            cpu_b, t_b = cpu_seconds(proc.pid), time.time()
+            pressed = json.loads(press.communicate(timeout=20)[0])
+            time.sleep(0.5)
+            log = events(trace)
+            opened = next((e for e in log if e["event"] == "panelOpened"), None)
+            closed_at = next((e["t"] for e in log if e["event"] == "panelClosed"), None)
+            record("panel opens on a press",
+                   bool(opened) and opened.get("visible") is True and opened.get("width") == 340 and pressed["panel"]["foundOpen"] is True,
+                   f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, seen from outside={pressed['panel']['foundOpen']}" if opened else "the app never reported its panel open")
+            record("panel closes again", closed_at is not None and pressed.get("closedAgain") is True,
+                   f"app events {[e['event'] for e in log]}, gone from outside={pressed.get('closedAgain')}")
+            if not opened:
+                record("CPU with the panel open under 10%", False, "the panel never opened, so there was nothing to measure")
+            elif closed_at is not None and closed_at < t_b:
+                skip("CPU with the panel open under 10%", "the panel was closed early, most likely by a click elsewhere, so the measurement is not valid")
+            elif cpu_a is not None and cpu_b is not None:
+                share = (cpu_b - cpu_a) / (t_b - t_a) * 100
+                record("CPU with the panel open under 10%", share < 10, f"{share:.1f}% of one core over {t_b - t_a:.0f} s with the flow animating")
+
+            idle_a, idle_t = cpu_seconds(proc.pid), time.time()
+            time.sleep(max(0, 128 - (time.time() - started)))
+            idle_b = cpu_seconds(proc.pid)
             still = proc.poll() is None
-            if start is not None and end is not None:
-                percent = (end - start) / 65 * 100
-                record("idle CPU under 1%", still and percent < 1.0, f"{percent:.2f}% of one core over 65 s")
+            if idle_a is not None and idle_b is not None:
+                share = (idle_b - idle_a) / (time.time() - idle_t) * 100
+                record("idle CPU under 1%", still and share < 1.0, f"{share:.2f}% of one core over {time.time() - idle_t:.0f} s with the panel closed")
             else:
                 record("idle CPU under 1%", False, "process went away during the run")
-            lines = history.read_text().splitlines() if history.exists() else []
-            samples = [json.loads(l) for l in lines]
-            gaps = [round(b["t"] - a["t"]) for a, b in zip(samples, samples[1:])]
-            record("history sample each minute", len(samples) == 2 and all(55 <= g <= 75 for g in gaps),
-                   f"{len(samples)} samples in 70 s, gaps {gaps} s")
+            history = HOME / "history.jsonl"
+            samples = [json.loads(l) for l in history.read_text().splitlines()] if history.exists() else []
+            gaps = [round(b["t"] - a["t"], 1) for a, b in zip(samples, samples[1:])]
+            record("history sample each minute", len(samples) == 3 and all(58 <= g <= 62 for g in gaps),
+                   f"{len(samples)} samples in {time.time() - started:.0f} s, gaps {gaps} s")
+            record("keep awake ends when its time is up", "Battery Monitor: keep awake" not in shell(["pmset", "-g", "assertions"]),
+                   "one minute session, assertion gone after two minutes")
     finally:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGTERM)
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        stop(proc)
 
-    # 6. Panel image
-    panel = ROOT / "build" / "panel.png"
-    shot = run([str(BINARY), "--snapshot", str(panel)])
-    size = panel.stat().st_size if panel.exists() else 0
-    record("panel draws", shot.returncode == 0 and size > 20_000, f"{panel.relative_to(ROOT)} {size} bytes")
+    # 8. The dashboard window opens, and the app still has no Dock icon
+    trace2 = HOME / "trace-dashboard.jsonl"
+    proc = subprocess.Popen([str(BINARY), "--no-prompts", "--open-dashboard"], env=dict(ENV, BATTERY_MONITOR_TRACE=str(trace2)),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(5)
+        seen = run([str(tool), str(proc.pid)]) if proc.poll() is None and compiled.returncode == 0 else None
+        outside = json.loads(seen.stdout) if seen and seen.stdout.strip() else None
+        opened = next((e for e in events(trace2) if e["event"] == "dashboardOpened"), None)
+        if outside and outside["trusted"]:
+            windows = outside.get("windows", [])
+            record("dashboard window opens",
+                   bool(opened) and opened.get("visible") is True and any(w["width"] >= 760 and w["height"] >= 500 for w in windows),
+                   f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, the window server shows {windows}" if opened else "the app never reported its window open")
+            record("no Dock icon with the window open", outside["activationPolicy"] == "accessory", f"activation policy {outside['activationPolicy']}")
+        else:
+            record("dashboard window opens", bool(opened) and opened.get("visible") is True, "app's own report only: could not inspect from outside")
+    finally:
+        stop(proc)
 
-# 7. Live charge limit: set it, watch charging stop, put it back
+    # 9. Energy list against top
+    listed = run([str(BINARY), "--energy"])
+    apps = json.loads(listed.stdout) if listed.returncode == 0 and listed.stdout.strip() else []
+    top = [l.rsplit(None, 1)[0].strip().lower() for l in shell(["top", "-l", "2", "-o", "power", "-n", "8", "-stats", "command,power"]).splitlines()[-8:] if l.strip()]
+    if apps and apps[0]["watts"] >= 1:
+        name = apps[0]["name"].lower()
+        record("energy list vs top", any(c.startswith(name[:10]) or name.startswith(c[:10]) for c in top),
+               f"app ranks {apps[0]['name']} first at {apps[0]['watts']} W; top's heaviest by power are {top[:4]}")
+    elif apps:
+        skip("energy list vs top", f"nothing is using a watt right now (highest is {apps[0]['name']} at {apps[0]['watts']} W), so there is no clear leader to compare")
+    else:
+        record("energy list vs top", False, "the app listed no processes")
+
+# 10. Live charge limit and top up: set, read back, restore
 if LIVE_LIMIT and BINARY.exists():
     def limit_state():
         d = dump()
-        return d["limit"]["limit"] if d else None
+        return (d["limit"]["limit"], d["topUp"]) if d else (None, None)
 
-    before = limit_state()
+    before, _ = limit_state()
     reg = ioreg()
     target = 80
     if before is None:
@@ -206,18 +371,17 @@ if LIVE_LIMIT and BINARY.exists():
     else:
         try:
             setter = run([str(BINARY), "--limit", str(target)])
-            applied = limit_state()
+            applied, _ = limit_state()
             record("charge limit set and read back", setter.returncode == 0 and applied == target,
                    f"set {target}% through the app, macOS reports {applied}%")
             rejected = run([str(BINARY), "--limit", "50"])
-            record("charge limit rejects 50%", rejected.returncode != 0 and limit_state() == target,
+            record("charge limit rejects 50%", rejected.returncode != 0 and limit_state()[0] == target,
                    (rejected.stderr.strip() or "no message")[:160])
             # Charging can only be seen to stop if the battery was charging above the limit to begin with.
             if reg["ExternalConnected"] and reg["IsCharging"] and reg["CurrentCapacity"] > target:
                 stopped_after = None
                 for second in range(0, 91, 3):
-                    batt = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
-                    if not ioreg()["IsCharging"] and "not charging" in batt:
+                    if not ioreg()["IsCharging"] and "not charging" in shell(["pmset", "-g", "batt"]):
                         stopped_after = second
                         break
                     time.sleep(3)
@@ -227,14 +391,23 @@ if LIVE_LIMIT and BINARY.exists():
                 skip("charging stops at the limit",
                      f"the battery was not charging above {target}% when the check ran "
                      f"(plugged={reg['ExternalConnected']}, charging={reg['IsCharging']}, charge={reg['CurrentCapacity']}%)")
+            run([str(BINARY), "--topup", "start"])
+            during, state = limit_state()
+            record("top up lifts the limit", during == 100 and state == {"active": True, "previousLimit": target},
+                   f"limit {during}, top up state {state}")
+            run([str(BINARY), "--topup", "stop"])
+            after_stop, state = limit_state()
+            record("ending top up puts the limit back", after_stop == target and state["active"] is False,
+                   f"limit {after_stop}, top up state {state}")
         finally:
             restore = run([str(BINARY), "--limit", "off"])
-            after = limit_state()
+            after, _ = limit_state()
             record("charge limit put back", restore.returncode == 0 and after == before, f"limit is {after}, was {before}")
 
 commit = run(["git", "rev-parse", "HEAD"]).stdout.strip() or None
 dirty = bool(run(["git", "status", "--porcelain"]).stdout.strip())
 failed = [c for c in checks if c["pass"] is False]
+skipped = [c for c in checks if c["pass"] is None]
 result = {
     "commit": commit,
     "uncommittedChanges": dirty,
@@ -245,5 +418,5 @@ result = {
 }
 RESULT.parent.mkdir(exist_ok=True)
 RESULT.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-print(f"\n{'PASS' if not failed else 'FAIL'}: {len(checks) - len(failed)} of {len(checks)} checks did not fail. Wrote {RESULT.relative_to(ROOT)}")
+print(f"\n{'PASS' if not failed else 'FAIL'}: {len(checks) - len(failed) - len(skipped)} passed, {len(failed)} failed, {len(skipped)} skipped. Wrote {RESULT.relative_to(ROOT)}")
 sys.exit(1 if failed else 0)

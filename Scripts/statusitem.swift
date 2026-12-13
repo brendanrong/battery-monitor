@@ -1,7 +1,8 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 
-// Usage: statusitem <pid> [--press]
+// Usage: statusitem <pid> [--press [--hold <seconds>]]
 // Looks at a running app from the outside, through the accessibility API, and prints JSON:
 // its menu bar item, whether it shows a Dock icon and, with --press, whether a press opens the panel and a second closes it.
 // The process running this needs accessibility permission.
@@ -10,6 +11,12 @@ guard CommandLine.arguments.count >= 2, let pid = Int32(CommandLine.arguments[1]
     exit(64)
 }
 let press = CommandLine.arguments.contains("--press")
+/// Seconds to leave the panel open before closing it again, so something else can be measured meanwhile.
+var hold = 0.4
+if let flag = CommandLine.arguments.firstIndex(of: "--hold"), flag + 1 < CommandLine.arguments.count,
+   let seconds = Double(CommandLine.arguments[flag + 1]) {
+    hold = seconds
+}
 
 func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
     var value: AnyObject?
@@ -61,6 +68,17 @@ output["menuBarItems"] = items.map { item -> [String: Any] in
     ]
 }
 
+// Ordinary windows the window server is showing for this process. This reads owners and frames only,
+// never window contents, so it needs no screen recording permission.
+let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+output["windows"] = listed.compactMap { window -> [String: Any]? in
+    guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
+          (window[kCGWindowLayer as String] as? Int) == 0,
+          let bounds = window[kCGWindowBounds as String] as? [String: Any]
+    else { return nil }
+    return ["width": (bounds["Width"] as? NSNumber)?.intValue ?? 0, "height": (bounds["Height"] as? NSNumber)?.intValue ?? 0]
+}
+
 func panelIsOpen() -> Bool {
     // A popover is not in the app's window list. It is the app's focused window while open.
     // Only its presence is checked: walking its contents takes focus and makes a transient popover close.
@@ -78,7 +96,7 @@ if press, let item = items.first {
         if !foundOpen { Thread.sleep(forTimeInterval: 0.1) }
     }
     output["panel"] = ["pressed": pressed, "foundOpen": foundOpen]
-    Thread.sleep(forTimeInterval: 0.4)
+    Thread.sleep(forTimeInterval: hold)
     // Press again only if it is still open, so the screen is left as it was.
     if panelIsOpen() {
         _ = AXUIElementPerformAction(item, kAXPressAction as CFString)

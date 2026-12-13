@@ -21,38 +21,51 @@ func fixture(_ name: String) throws -> [String: Any] {
         #expect(reading.designCapacityMAh == 6249)
         #expect(reading.maxCapacityMAh == 5923)
         #expect(reading.currentCapacityMAh == 5687)
-        #expect(reading.healthPercent == 94)
+        #expect(reading.measuredCapacityPercent == 94)
         #expect(reading.voltageMV == 13157)
         #expect(reading.amperageMA == 1541)
         #expect(abs(reading.batteryPowerW - 20.27) < 0.01)
         #expect(reading.timeRemainingMinutes == 18)
         #expect(reading.adapterWatts == 90)
-        #expect(reading.adapterDescription == "pd charger")
         #expect(reading.systemPowerInMW == 80364)
         #expect(reading.systemLoadMW == 63121)
-        #expect(reading.notChargingReason == 0)
         #expect(reading.temperatureC == nil)
     }
 
-    @Test func dischargingReadsWrappedCurrentAsNegative() throws {
+    @Test func dischargingCaptureFromThisMac() throws {
         let reading = try #require(BatteryParser.parse(try fixture("discharging")))
-        #expect(reading.percent == 62)
+        #expect(reading.percent == 100)
         #expect(reading.state == .onBattery)
-        #expect(reading.amperageMA == -1820)
-        #expect(reading.batteryPowerW < 0)
-        #expect(abs(reading.batteryPowerW + 22.71) < 0.01)
-        #expect(reading.timeRemainingMinutes == 201)
+        #expect(!reading.externalConnected)
+        #expect(reading.amperageMA == -3708)
+        #expect(reading.voltageMV == 12693)
+        #expect(abs(reading.batteryPowerW + 47.07) < 0.01)
+        #expect(reading.timeRemainingMinutes == 87)
         #expect(reading.adapterWatts == nil)
-        #expect(reading.adapterDescription == nil)
+        #expect(BatteryText.statusSentence(reading, limit: nil, toppingUp: false)
+            == "Running on the battery. About 1 h 27 min left at this rate.")
     }
 
-    @Test func fullHasNoTimeRemaining() throws {
-        let reading = try #require(BatteryParser.parse(try fixture("full")))
+    @Test func aCurrentStoredAsWrappedUnsignedReadsAsNegative() throws {
+        var raw = try fixture("discharging")
+        raw["Amperage"] = NSNumber(value: UInt64.max - 1819)
+        #expect(BatteryParser.parse(raw)?.amperageMA == -1820)
+    }
+
+    @Test func fullCaptureFromThisMac() throws {
+        let raw = try fixture("full")
+        let reading = try #require(BatteryParser.parse(raw))
         #expect(reading.percent == 100)
         #expect(reading.state == .full)
-        #expect(reading.amperageMA == 0)
+        #expect(reading.fullyCharged)
+        #expect(!reading.isCharging)
+        // A full battery on the adapter trickles a little: macOS stores that as a wrapped negative current.
+        #expect(reading.amperageMA <= 0 && reading.amperageMA > -400)
         #expect(reading.timeRemainingMinutes == nil)
         #expect(reading.adapterWatts == 90)
+        #expect(PowerFlow(reading).mode == .holding)
+        #expect(BatteryText.statusSentence(reading, limit: nil, toppingUp: false)
+            == "Fully charged. Your Mac is running on the adapter and the battery is resting.")
     }
 
     @Test func trickleChargeAtOneHundredPercentCountsAsFull() throws {
@@ -92,7 +105,7 @@ func fixture(_ name: String) throws -> [String: Any] {
         raw["AppleRawMaxCapacity"] = 5400
         raw["AppleRawCurrentCapacity"] = 2700
         let reading = try #require(BatteryParser.parse(raw))
-        #expect(reading.healthPercent == 90)
+        #expect(reading.measuredCapacityPercent == 90)
         #expect(reading.currentCapacityMAh == 2700)
     }
 
@@ -106,7 +119,7 @@ func fixture(_ name: String) throws -> [String: Any] {
             cycleCount: 1, designCapacityMAh: 6000, maxCapacityMAh: 6100, currentCapacityMAh: 3000,
             voltageMV: 12000, amperageMA: -1000
         )
-        #expect(reading.healthPercent == 100)
+        #expect(reading.measuredCapacityPercent == 100)
     }
 }
 

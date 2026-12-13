@@ -1,0 +1,18 @@
+#!/bin/bash
+# Saves the battery's current registry entry as a test fixture, without the serial number.
+# Usage: Scripts/capture_fixture discharging     (run it with the Mac unplugged)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NAME="${1:?name the fixture, for example: discharging}"
+ioreg -rn AppleSmartBattery -a | python3 -c '
+import plistlib, sys
+raw = plistlib.loads(sys.stdin.buffer.read())[0]
+keep = ["Amperage", "AppleRawBatteryVoltage", "AvgTimeToEmpty", "AvgTimeToFull", "BatteryData", "ChargerData",
+        "CurrentCapacity", "CycleCount", "DesignCycleCount9C", "ExternalConnected", "FullyCharged",
+        "InstantAmperage", "IsCharging", "MaxCapacity", "TimeRemaining", "Voltage"]
+out = {k: raw[k] for k in keep if k in raw}
+out["AdapterDetails"] = {k: v for k, v in raw.get("AdapterDetails", {}).items() if k in ("Watts", "AdapterVoltage", "Current")}
+out["PowerTelemetryData"] = {k: v for k, v in raw.get("PowerTelemetryData", {}).items() if k in ("SystemPowerIn", "SystemLoad", "BatteryPower")}
+plistlib.dump(out, open(sys.argv[1], "wb"))
+print("saved", sys.argv[1], "charge", out["CurrentCapacity"], "plugged", out["ExternalConnected"])
+' "Tests/BatteryKitTests/Fixtures/$NAME.plist"

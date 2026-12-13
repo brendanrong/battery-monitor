@@ -1,0 +1,136 @@
+import Foundation
+
+/// Where the power is going right now, as the streams a flow diagram draws.
+public struct PowerFlow: Equatable, Sendable {
+    public enum Mode: String, Sendable {
+        /// The adapter runs the Mac and charges the battery.
+        case charging
+        /// The adapter runs the Mac. The battery rests.
+        case holding
+        /// The battery runs the Mac.
+        case onBattery
+        /// The adapter cannot keep up, so the battery covers the rest.
+        case chargerTooWeak
+    }
+
+    public enum Node: String, Sendable {
+        case adapter, battery, mac
+    }
+
+    public struct Stream: Equatable, Sendable {
+        public var from: Node
+        public var to: Node
+        public var watts: Double
+    }
+
+    public var mode: Mode
+    /// Power arriving from the adapter.
+    public var adapterW: Double
+    /// Power into the battery. Negative when the battery is supplying power.
+    public var batteryW: Double
+    /// Power the Mac itself is using.
+    public var macW: Double
+    public var streams: [Stream]
+
+    /// A battery flow smaller than this is treated as resting. A full battery on the adapter trickles about a watt either way.
+    public static let restingBand = 1.5
+
+    public init(adapterW: Double, batteryW: Double, plugged: Bool) {
+        let adapter = plugged ? max(0, adapterW) : 0
+        self.adapterW = adapter
+        self.batteryW = batteryW
+        if adapter < Self.restingBand {
+            mode = .onBattery
+            macW = max(0, -batteryW)
+            streams = [Stream(from: .battery, to: .mac, watts: macW)]
+        } else if batteryW >= Self.restingBand {
+            mode = .charging
+            macW = max(0, adapter - batteryW)
+            streams = [
+                Stream(from: .adapter, to: .battery, watts: batteryW),
+                Stream(from: .adapter, to: .mac, watts: macW),
+            ]
+        } else if batteryW <= -Self.restingBand {
+            mode = .chargerTooWeak
+            macW = adapter - batteryW
+            streams = [
+                Stream(from: .adapter, to: .mac, watts: adapter),
+                Stream(from: .battery, to: .mac, watts: -batteryW),
+            ]
+        } else {
+            mode = .holding
+            macW = adapter
+            streams = [Stream(from: .adapter, to: .mac, watts: adapter)]
+        }
+    }
+
+    public init(_ reading: BatteryReading) {
+        let battery = reading.batteryPowerW
+        let adapter: Double
+        if let powerIn = reading.systemPowerInMW {
+            adapter = Double(powerIn) / 1000
+        } else {
+            // Older Macs do not report adapter power. Rebuild it from what the Mac and the battery take.
+            adapter = Double(reading.systemLoadMW ?? 0) / 1000 + max(battery, 0)
+        }
+        self.init(adapterW: adapter, batteryW: battery, plugged: reading.externalConnected)
+    }
+
+    public func watts(from: Node, to: Node) -> Double {
+        streams.first { $0.from == from && $0.to == to }?.watts ?? 0
+    }
+}
+
+public extension BatteryReading {
+    /// Charge as the battery itself counts it, which usually sits a little under what macOS shows.
+    var hardwarePercent: Int? {
+        guard maxCapacityMAh > 0 else { return nil }
+        return min(100, Int((Double(currentCapacityMAh) / Double(maxCapacityMAh) * 100).rounded()))
+    }
+}
+
+public extension BatteryText {
+    /// One or two plain sentences saying what the battery is doing and why.
+    static func statusSentence(_ reading: BatteryReading, limit: ChargeLimitState?, toppingUp: Bool) -> String {
+        let flow = PowerFlow(reading)
+        let limited = limit?.isLimited == true
+        let target = limited ? limit!.limit : 100
+        switch reading.state {
+        case .onBattery:
+            let left = reading.timeRemainingMinutes.map { " About \(duration(minutes: $0)) left at this rate." } ?? ""
+            return "Running on the battery.\(left)"
+        case .charging:
+            if flow.mode == .chargerTooWeak {
+                return "The charger cannot keep up, so the battery is covering \(watts(-flow.batteryW)). The charge will drop while this lasts."
+            }
+            let time = reading.timeRemainingMinutes.map { " About \(duration(minutes: $0)) to go." } ?? ""
+            if toppingUp {
+                return "Topping up to 100%.\(time) The limit returns when you unplug."
+            }
+            return limited ? "Charging to your \(target)% limit.\(time)" : "Charging to 100%.\(time)"
+        case .full:
+            if toppingUp {
+                return "Topped up to 100%. The limit returns when you unplug."
+            }
+            return "Fully charged. Your Mac is running on the adapter and the battery is resting."
+        case .pluggedNotCharging:
+            if flow.mode == .chargerTooWeak {
+                return "The charger cannot keep up, so the battery is covering \(watts(-flow.batteryW)). The charge will drop while this lasts."
+            }
+            if limited, reading.percent >= target {
+                return "Holding at your \(target)% limit. Your Mac is running on the adapter and the battery is resting."
+            }
+            return "Charging is paused. Your Mac is running on the adapter and the battery is resting."
+        }
+    }
+
+    /// Menu bar text: the charge, and optionally battery power and temperature.
+    static func menuBarTitle(_ reading: BatteryReading?, showPercent: Bool, showPower: Bool, showTemperature: Bool) -> String {
+        guard let reading else { return "--%" }
+        var parts: [String] = []
+        if showPercent { parts.append("\(reading.percent)%") }
+        if showPower { parts.append(watts(reading.batteryPowerW, signed: true)) }
+        if showTemperature, let temperature = reading.temperatureC { parts.append(String(format: "%.0f°", temperature)) }
+        return parts.joined(separator: "  ")
+    }
+}

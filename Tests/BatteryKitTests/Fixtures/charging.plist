@@ -8,8 +8,6 @@
 		<integer>20000</integer>
 		<key>Current</key>
 		<integer>4500</integer>
-		<key>Description</key>
-		<string>pd charger</string>
 		<key>Watts</key>
 		<integer>90</integer>
 	</dict>

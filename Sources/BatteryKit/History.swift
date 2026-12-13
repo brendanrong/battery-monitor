@@ -48,9 +48,7 @@ public final class HistoryStore {
         if let override = ProcessInfo.processInfo.environment["BATTERY_MONITOR_HISTORY"], !override.isEmpty {
             return URL(fileURLWithPath: override)
         }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("BatteryMonitor/history.jsonl")
+        return AppPaths.directory.appendingPathComponent("history.jsonl")
     }
 
     public func append(_ sample: HistorySample) throws {

@@ -12,9 +12,10 @@ cp .build/release/BatteryMonitor "$STAGE/Contents/MacOS/BatteryMonitor"
 cp Resources/Info.plist "$STAGE/Contents/Info.plist"
 codesign --force --sign - "$STAGE" >/dev/null
 
-# Swap the finished bundle into place so a half-built app never sits at the real path.
+# Swap the finished bundle into place so a half-built app never sits at the real path, then drop the old one.
 if [ -e "$APP" ]; then
   mv "$APP" "build/old-$$.app"
 fi
 mv "$STAGE" "$APP"
+find build -maxdepth 1 -name 'old-*.app' -exec rm -r {} +
 echo "$APP"

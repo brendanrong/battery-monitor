@@ -24,18 +24,15 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     public var amperageMA: Int
     public var timeRemainingMinutes: Int?
     public var adapterWatts: Int?
-    public var adapterDescription: String?
     public var systemPowerInMW: Int?
     public var systemLoadMW: Int?
-    public var notChargingReason: Int?
     public var temperatureC: Double?
 
     public init(
         timestamp: Date, percent: Int, isCharging: Bool, externalConnected: Bool, fullyCharged: Bool,
         cycleCount: Int, designCycleCount: Int? = nil, designCapacityMAh: Int, maxCapacityMAh: Int,
         currentCapacityMAh: Int, voltageMV: Int, amperageMA: Int, timeRemainingMinutes: Int? = nil,
-        adapterWatts: Int? = nil, adapterDescription: String? = nil, systemPowerInMW: Int? = nil,
-        systemLoadMW: Int? = nil, notChargingReason: Int? = nil, temperatureC: Double? = nil
+        adapterWatts: Int? = nil, systemPowerInMW: Int? = nil, systemLoadMW: Int? = nil, temperatureC: Double? = nil
     ) {
         self.timestamp = timestamp
         self.percent = percent
@@ -51,15 +48,15 @@ public struct BatteryReading: Codable, Equatable, Sendable {
         self.amperageMA = amperageMA
         self.timeRemainingMinutes = timeRemainingMinutes
         self.adapterWatts = adapterWatts
-        self.adapterDescription = adapterDescription
         self.systemPowerInMW = systemPowerInMW
         self.systemLoadMW = systemLoadMW
-        self.notChargingReason = notChargingReason
         self.temperatureC = temperatureC
     }
 
-    /// Maximum capacity against design capacity, truncated the way macOS reports it.
-    public var healthPercent: Int {
+    /// Maximum capacity as the battery measures it right now, against design capacity.
+    /// It drifts by a point or two with charge and temperature. The steadier figure macOS shows
+    /// in System Settings comes from `SystemHealth`.
+    public var measuredCapacityPercent: Int {
         guard designCapacityMAh > 0 else { return 0 }
         return min(100, maxCapacityMAh * 100 / designCapacityMAh)
     }
@@ -88,7 +85,6 @@ public enum BatteryParser {
 
         let adapter = d["AdapterDetails"] as? [String: Any] ?? [:]
         let telemetry = d["PowerTelemetryData"] as? [String: Any] ?? [:]
-        let charger = d["ChargerData"] as? [String: Any] ?? [:]
         let external = bool(d["ExternalConnected"]) ?? false
 
         var remaining = int("TimeRemaining")
@@ -115,10 +111,8 @@ public enum BatteryParser {
             amperageMA: int("Amperage") ?? int("InstantAmperage") ?? 0,
             timeRemainingMinutes: remaining,
             adapterWatts: watts,
-            adapterDescription: external ? adapter["Description"] as? String : nil,
             systemPowerInMW: signedInt(telemetry["SystemPowerIn"]),
             systemLoadMW: signedInt(telemetry["SystemLoad"]),
-            notChargingReason: signedInt(charger["NotChargingReason"]),
             temperatureC: temperature
         )
     }
