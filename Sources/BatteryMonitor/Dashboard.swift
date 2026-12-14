@@ -496,7 +496,7 @@ private struct SettingsPage: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("macOS offers 80 to 100% on this Mac. Limits below 80%, discharging on the adapter, calibration and pausing for heat are not possible here, because macOS 27 keeps those controls to itself.")
+                    Text("When the charge is above the limit, macOS runs the Mac from the battery until it comes down. macOS offers 80 to 100% on this Mac. Limits below 80%, calibration and pausing for heat are not possible here, because macOS 27 keeps those controls to itself.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

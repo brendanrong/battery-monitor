@@ -139,7 +139,7 @@ enum CLI {
     private static func topUp(_ verb: String?) -> Int32 {
         do {
             switch verb {
-            case "start": try actions.startTopUp()
+            case "start": try actions.startTopUp(plugged: LiveBatterySource().read()?.externalConnected ?? false)
             case "stop": try actions.stopTopUp()
             case "status", nil: break
             default:

@@ -53,6 +53,11 @@ default: output["activationPolicy"] = "unknown"
 }
 output["bundleIdentifier"] = running?.bundleIdentifier ?? ""
 
+// With the screen locked, macOS shows no menu bar items for any app, so nothing here can be checked.
+if let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
+    output["screenLocked"] = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+}
+
 // Where the notch ends on the main screen, if it has one: items left of this are hidden behind it.
 if let clear = NSScreen.main?.auxiliaryTopRightArea {
     output["notchRight"] = Int(clear.minX)

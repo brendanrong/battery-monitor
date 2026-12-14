@@ -76,7 +76,7 @@ struct StartTopUpIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<Int> {
         let limit = try IntentSupport.attempt { () -> Int in
-            try IntentSupport.actions.startTopUp()
+            try IntentSupport.actions.startTopUp(plugged: (try? IntentSupport.reading().externalConnected) ?? false)
             return try IntentSupport.actions.state().limit
         }
         await IntentSupport.refreshApp()

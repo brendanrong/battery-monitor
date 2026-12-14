@@ -111,10 +111,19 @@ public extension BatteryText {
         let flow = PowerFlow(reading)
         let limited = limit?.isLimited == true
         let target = limited ? limit!.limit : 100
+        // Plugged in, yet the battery is doing the work. macOS does this itself when the charge is above
+        // the limit, to bring it down. It is not the battery resting.
+        if reading.externalConnected, flow.mode == .onBattery, flow.macW >= PowerFlow.restingBand {
+            if limited, reading.percent > target {
+                return "The charge is above your \(target)% limit, so macOS is running your Mac from the battery until it comes down to \(target)%."
+            }
+            return "Plugged in, but the adapter is supplying almost nothing, so the battery is running your Mac."
+        }
         switch reading.state {
         case .onBattery:
             let left = reading.timeRemainingMinutes.map { " About \(duration(minutes: $0)) left at this rate." } ?? ""
-            return "Running on the battery.\(left)"
+            let waiting = toppingUp ? " The top up starts when you plug in." : ""
+            return "Running on the battery.\(left)\(waiting)"
         case .charging:
             if flow.mode == .chargerTooWeak {
                 return "The charger cannot keep up, so the battery is covering \(watts(-flow.batteryW)). The charge will drop while this lasts."

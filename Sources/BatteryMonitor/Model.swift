@@ -245,7 +245,7 @@ final class BatteryModel {
     func startTopUp() {
         syncFromDisk()
         guard let limit else { return }
-        let (topUp, action) = TopUpPolicy.start(state.topUp, currentLimit: limit.limit)
+        let (topUp, action) = TopUpPolicy.start(state.topUp, currentLimit: limit.limit, plugged: reading?.externalConnected ?? false)
         state.topUp = topUp
         saveState()
         if case let .setLimit(percent) = action { applyLimit(percent) }
@@ -346,6 +346,7 @@ final class BatteryModel {
     private func runDueTasks(now: Date) {
         // Tasks wait until the current limit is known, so one that is due at launch is not judged on a blank.
         guard limit != nil, !limitBusy else { return }
+        syncFromDisk()
         let due = ScheduleEngine.due(state.tasks, now: now, calendar: .current)
         guard !due.isEmpty else { return }
         for task in due {
@@ -362,7 +363,7 @@ final class BatteryModel {
                     record(summary, at: now, outcome: "Skipped: no charge limit is set")
                     continue
                 }
-                let (topUp, action) = TopUpPolicy.start(state.topUp, currentLimit: limit.limit)
+                let (topUp, action) = TopUpPolicy.start(state.topUp, currentLimit: limit.limit, plugged: reading?.externalConnected ?? false)
                 state.topUp = topUp
                 if case let .setLimit(percent) = action {
                     applyLimit(percent) { [weak self] message in self?.record(summary, at: now, outcome: message ?? "Done") }
@@ -387,6 +388,7 @@ final class BatteryModel {
         Binding(
             get: { self.settings[keyPath: keyPath] },
             set: { newValue in
+                self.syncFromDisk()
                 self.settings[keyPath: keyPath] = newValue
                 try? self.settingsFile.save(self.settings)
                 self.settingsStamp = Self.stamp(AppPaths.settings)

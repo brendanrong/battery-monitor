@@ -27,7 +27,9 @@ The app sets the same limit as System Settings > Battery > Charging. macOS enfor
 
 Top Up lifts the limit to 100% once and puts it back when the Mac is unplugged after charging. Started while unplugged, for example by a schedule the night before a trip, it waits for the next charge. The app has to be running to put the limit back.
 
-The app does not write SMC keys. On this Mac the classic charge-stop keys are missing, and the newer limit keys refuse a normal user. The open-source `batt` project reports that macOS 27 reserves them for Apple's own software, even for root. That was not tested here. It rules out limits below 80%, discharging on the adapter, calibration, sailing mode, pausing for heat and MagSafe light control.
+The app does not write SMC keys. On this Mac the classic charge-stop keys are missing, and the newer limit keys refuse a normal user. The open-source `batt` project reports that macOS 27 reserves them for Apple's own software, even for root. That was not tested here. It rules out limits below 80%, calibration, sailing mode, pausing for heat and MagSafe light control.
+
+Discharging happens only the way macOS does it: when the charge is above the limit, macOS runs the Mac from the battery, still plugged in, until the charge comes down to the limit. The panel says so while it lasts.
 
 The app reaches the limit through the private PowerUI framework. A macOS update could change it. If that happens the panel says the Mac does not offer a limit, and System Settings still works.
 
@@ -48,10 +50,11 @@ The build goes through Xcode's build system (using `xcodegen` and `project.yml`)
 
 ## Decisions worth knowing
 
-- The heat alert defaults to 40 °C, not the 35 °C first agreed. This battery sits at 32 to 37 °C in normal use, so 35 °C would alert all the time. Change it in Settings.
+- The heat alert defaults to 40 °C, not the 35 °C first agreed. This battery sits at 32 to 37 °C in normal use and reached 39.6 °C while charging from low, so 35 °C would alert all the time and 40 °C is only just clear of a hard charge. Change it in Settings.
 - "Open at login" registers a login item with macOS, and only when you turn it on.
 - On first launch the app asks macOS for a place near the system menu bar items, by writing `NSStatusItem Preferred Position BatteryMonitor` to its own preferences. A new item otherwise goes to the far left, where the notch hides it once the bar is full. After that, hold Command and drag it where you like.
 - Only one copy runs. Opening the app again passes any options to the copy already running.
+- A Top Up started while unplugged waits for the next charge, and ends when the Mac is unplugged after that. The sentence in the panel says when one is waiting.
 
 ## Build and run
 
@@ -73,7 +76,7 @@ Scripts/verify
 Scripts/verify --live-limit
 ```
 
-The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app several times (about five minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`.
+The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app several times (about five minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`. The menu bar and panel checks need the screen unlocked; with it locked they are skipped with a note.
 
 Settings, schedules and history saved during the checks go to a temporary folder. Two things still go to the app's own macOS preferences: where its menu bar item sits and where its window was.
 

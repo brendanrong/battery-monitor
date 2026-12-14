@@ -3,6 +3,7 @@
 
   Scripts/verify               build, tests, bundle, readings against macOS tools, the flow drawing,
                                two runs of the real app (about three minutes), the energy list
+                               (the menu bar and panel checks need the screen unlocked, and are skipped if it is locked)
   Scripts/verify --live-limit  also sets the macOS charge limit, runs a top up, watches charging stop
                                if the battery is charging above 80%, then puts the limit back
 
@@ -35,7 +36,16 @@ ENV = dict(os.environ, BATTERY_MONITOR_HOME=str(HOME), BATTERY_MONITOR_ALLOW_SEC
 checks = []
 
 
+# Checks that read the menu bar. With the screen locked macOS shows no menu bar items for any app,
+# so these are skipped with a note instead of failing for a reason that has nothing to do with the app.
+SCREEN_CHECKS = {"menu bar item", "the saved setting survives a restart", "panel opens on a press", "panel closes again",
+                 "CPU with the panel open under 10%", "a setting changed while running shows up"}
+SCREEN_LOCKED = False
+
+
 def record(name, ok, detail):
+    if SCREEN_LOCKED and name in SCREEN_CHECKS:
+        return skip(name, "the screen is locked, so macOS shows no menu bar items: unlock the Mac and run this again")
     checks.append({"name": name, "pass": bool(ok), "detail": detail})
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}", flush=True)
 
@@ -157,7 +167,7 @@ record("build", build.returncode == 0 and not noise, "release build, no warnings
 # 2. Unit tests
 tests = run(["swift", "test"])
 summary = re.findall(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)", tests.stdout + tests.stderr)
-record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 88,
+record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 92,
        f"{summary[-1][0]} tests {summary[-1][1]}" if summary else "no test summary found")
 
 # 3. App bundle
@@ -245,11 +255,10 @@ else:
                f"app: adapter {flow['adapterW']} battery {flow['batteryW']} Mac {flow['macW']} W; "
                f"ioreg: SystemPowerIn {adapter:.2f} BatteryPower {t['BatteryPower']:.2f} SystemLoad {t['SystemLoad']:.2f} W; largest gap {worst:.2f} W")
         into_mac = sum(st["watts"] for st in flow["streams"] if st["to"] == "mac")
-        out_of_adapter = sum(st["watts"] for st in flow["streams"] if st["from"] == "adapter")
-        # While holding, a battery trickle under 1.5 W is not drawn, so the one stream can differ from the adapter by that much.
-        slack = 1.5 if flow["mode"] == "holding" else 0.02
-        record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and (flow["adapterW"] < 1.5 or abs(out_of_adapter - flow["adapterW"]) <= slack),
-               f"streams into the Mac {into_mac:.2f} W against {flow['macW']} W, out of the adapter {out_of_adapter:.2f} W against {flow['adapterW']} W")
+        # Adapter power less battery power is what the Mac uses, to the hundredth of a watt, in every state.
+        balance = flow["adapterW"] - flow["batteryW"] - flow["macW"]
+        record("flow balances", abs(into_mac - flow["macW"]) <= 0.02 and abs(balance) <= 0.02,
+               f"streams into the Mac {into_mac:.2f} W against {flow['macW']} W; adapter {flow['adapterW']} less battery {flow['batteryW']} less Mac {flow['macW']} leaves {balance:.2f} W")
     limit = mine.get("limit") or {}
     record("charge limit readable", limit.get("supported") is True and 100 in limit.get("options", []),
            f"limit {limit.get('limit')}, options {limit.get('options')}")
@@ -369,6 +378,7 @@ if BINARY.exists():
             skip("menu bar item", "this shell has no accessibility permission, so the app cannot be inspected from outside")
             outside = None
         if alive and outside:
+            SCREEN_LOCKED = bool(outside.get("screenLocked"))
             items = outside["menuBarItems"]
             title = items[0]["title"] if items else ""
             percent = f"{ioreg()['CurrentCapacity']}%"
@@ -515,6 +525,26 @@ if LIVE_LIMIT and BINARY.exists():
                 skip("charging stops at the limit",
                      f"the battery was not charging above {target}% when the check ran "
                      f"(plugged={reg['ExternalConnected']}, charging={reg['IsCharging']}, charge={reg['CurrentCapacity']}%)")
+            # Above the limit, macOS runs the Mac from the battery while still plugged in. The panel must say that,
+            # not that the battery is resting.
+            if reg["ExternalConnected"] and reg["CurrentCapacity"] > target:
+                draining = None
+                for second in range(0, 91, 5):
+                    shot = dump()
+                    if shot and shot["externalConnected"] and shot["flow"]["mode"] == "onBattery" and shot["flow"]["macW"] >= 1.5:
+                        draining = shot
+                        break
+                    time.sleep(5)
+                if draining:
+                    sentence = draining["statusSentence"]
+                    record("above the limit the panel says the battery is running the Mac",
+                           f"above your {target}% limit" in sentence and "resting" not in sentence,
+                           f"plugged in at {draining['percent']}%, battery {draining['flow']['batteryW']} W, adapter {draining['flow']['adapterW']} W; sentence: {sentence}")
+                else:
+                    skip("above the limit the panel says the battery is running the Mac", "macOS did not switch the Mac to the battery within 90 s")
+            else:
+                skip("above the limit the panel says the battery is running the Mac",
+                     f"needs the adapter and a charge above {target}% (plugged={reg['ExternalConnected']}, charge={reg['CurrentCapacity']}%)")
             run([str(BINARY), "--topup", "start"])
             during, state = limit_state()
             record("top up lifts the limit", during == 100 and state == {"active": True, "previousLimit": target},

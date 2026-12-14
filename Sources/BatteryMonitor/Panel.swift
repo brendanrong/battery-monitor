@@ -138,9 +138,11 @@ struct TopUpButton: View {
                 Label("Top Up", systemImage: "plus.circle")
             }
             .buttonStyle(PillButtonStyle())
-            .disabled(!(model.limit?.isLimited ?? false) || !reading.externalConnected || model.limitBusy)
+            .disabled(!(model.limit?.isLimited ?? false) || model.limitBusy)
             .help(model.limit?.isLimited == true
-                ? "Charge to 100% once. Your limit returns when you unplug."
+                ? (reading.externalConnected
+                    ? "Charge to 100% once. Your limit returns when you unplug."
+                    : "Charge to 100% the next time you plug in. Your limit returns when you unplug after that.")
                 : "Top Up lifts a charge limit for one charge. No limit is set.")
         }
     }

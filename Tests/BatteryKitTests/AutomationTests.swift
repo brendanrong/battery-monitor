@@ -51,6 +51,14 @@ import Testing
         #expect(flow.watts(from: .battery, to: .mac) == 8.18)
     }
 
+    @Test func pluggedInButRunningFromTheBatteryCountsTheAdaptersTrickle() {
+        // What macOS does above the limit: the adapter gives 0.4 W and the battery the rest.
+        let flow = PowerFlow(adapterW: 0.4, batteryW: -26, plugged: true)
+        #expect(flow.mode == .onBattery)
+        #expect(abs(flow.macW - 26.4) < 0.0001)
+        #expect(flow.streams == [.init(from: .battery, to: .mac, watts: flow.macW)])
+    }
+
     @Test func adapterPowerIsIgnoredWhenUnplugged() {
         let flow = PowerFlow(adapterW: 30, batteryW: -12, plugged: false)
         #expect(flow.mode == .onBattery)
@@ -122,6 +130,24 @@ import Testing
             == "The charger cannot keep up, so the battery is covering 8.4 W. The charge will drop while this lasts.")
     }
 
+    @Test func aboveTheLimitMacOSDrainsTheBatteryAndTheSentenceSaysSo() {
+        let draining = reading(percent: 88, charging: false, plugged: true, amps: -2200, powerIn: 400)
+        #expect(PowerFlow(draining).mode == .onBattery)
+        #expect(BatteryText.statusSentence(draining, limit: limit80, toppingUp: false)
+            == "The charge is above your 80% limit, so macOS is running your Mac from the battery until it comes down to 80%.")
+        // The same flow with no limit set is something else: a charger that is giving nothing.
+        #expect(BatteryText.statusSentence(draining, limit: nil, toppingUp: false)
+            == "Plugged in, but the adapter is supplying almost nothing, so the battery is running your Mac.")
+        // At the limit with the battery resting, the old sentence still applies.
+        #expect(BatteryText.statusSentence(reading(percent: 80, charging: false, plugged: true, amps: 0), limit: limit80, toppingUp: false)
+            == "Holding at your 80% limit. Your Mac is running on the adapter and the battery is resting.")
+    }
+
+    @Test func aTopUpWaitingForPowerIsMentionedOnBattery() {
+        #expect(BatteryText.statusSentence(reading(percent: 55, charging: false, plugged: false, amps: -1500, minutes: 201), limit: nil, toppingUp: true)
+            == "Running on the battery. About 3 h 21 min left at this rate. The top up starts when you plug in.")
+    }
+
     @Test func menuBarTitleFollowsSettings() {
         let r = BatteryReading(
             timestamp: Date(), percent: 80, isCharging: true, externalConnected: true, fullyCharged: false,
@@ -137,16 +163,24 @@ import Testing
 
 @Suite struct TopUpTests {
     @Test func startLiftsTheLimitAndRemembersIt() {
-        let (state, action) = TopUpPolicy.start(TopUpState(), currentLimit: 80)
-        #expect(state == TopUpState(active: true, previousLimit: 80))
+        let (state, action) = TopUpPolicy.start(TopUpState(), currentLimit: 80, plugged: true)
+        #expect(state == TopUpState(active: true, previousLimit: 80, pluggedSinceStart: true))
         #expect(action == .setLimit(100))
     }
 
+    @Test func unpluggingStraightAfterStartingOnPowerEndsIt() {
+        // No reading arrives between pressing Top Up and pulling the plug: the next one must still end it.
+        let started = TopUpPolicy.start(TopUpState(), currentLimit: 80, plugged: true).0
+        let unplugged = TopUpPolicy.onReading(started, plugged: false, currentLimit: 100)
+        #expect(unplugged.0.active == false)
+        #expect(unplugged.1 == .setLimit(80))
+    }
+
     @Test func startDoesNothingWithoutALimitOrWhenAlreadyRunning() {
-        #expect(TopUpPolicy.start(TopUpState(), currentLimit: 100).1 == .none)
-        #expect(!TopUpPolicy.start(TopUpState(), currentLimit: 100).0.active)
+        #expect(TopUpPolicy.start(TopUpState(), currentLimit: 100, plugged: true).1 == .none)
+        #expect(!TopUpPolicy.start(TopUpState(), currentLimit: 100, plugged: true).0.active)
         let running = TopUpState(active: true, previousLimit: 85)
-        #expect(TopUpPolicy.start(running, currentLimit: 100) == (running, .none) as (TopUpState, TopUpAction))
+        #expect(TopUpPolicy.start(running, currentLimit: 100, plugged: true) == (running, .none) as (TopUpState, TopUpAction))
     }
 
     @Test func unpluggingPutsTheOldLimitBack() {
@@ -161,7 +195,8 @@ import Testing
 
     @Test func aTopUpStartedUnpluggedWaitsForTheNextCharge() {
         // Started on battery, say by a schedule the night before a trip: it must not end straight away.
-        let started = TopUpPolicy.start(TopUpState(), currentLimit: 80).0
+        let started = TopUpPolicy.start(TopUpState(), currentLimit: 80, plugged: false).0
+        #expect(started.pluggedSinceStart == false)
         let stillUnplugged = TopUpPolicy.onReading(started, plugged: false, currentLimit: 100)
         #expect(stillUnplugged.0 == started && stillUnplugged.1 == .none)
         let charging = TopUpPolicy.onReading(stillUnplugged.0, plugged: true, currentLimit: 100)
@@ -204,9 +239,9 @@ import Testing
 
     @Test func topUpLiftsTheLimitAndSavesWhatToRestore() throws {
         let (actions, backend, file) = actions(limit: 85)
-        #expect(try actions.startTopUp() == TopUpState(active: true, previousLimit: 85))
+        #expect(try actions.startTopUp(plugged: true) == TopUpState(active: true, previousLimit: 85, pluggedSinceStart: true))
         #expect(backend.limit == 100)
-        #expect(file.load(fallback: AppState()).topUp == TopUpState(active: true, previousLimit: 85))
+        #expect(file.load(fallback: AppState()).topUp == TopUpState(active: true, previousLimit: 85, pluggedSinceStart: true))
         #expect(try actions.stopTopUp() == TopUpState(active: false, previousLimit: 85))
         #expect(backend.limit == 85)
         #expect(file.load(fallback: AppState()).topUp.active == false)
@@ -214,13 +249,13 @@ import Testing
 
     @Test func topUpNeedsALimitToLift() {
         let (actions, backend, _) = actions(limit: 100)
-        #expect(throws: ChargeActions.Failure.noLimitToLift) { try actions.startTopUp() }
+        #expect(throws: ChargeActions.Failure.noLimitToLift) { try actions.startTopUp(plugged: true) }
         #expect(backend.calls.isEmpty)
     }
 
     @Test func aLimitSetByHandEndsTheTopUp() throws {
         let (actions, backend, file) = actions(limit: 80)
-        try actions.startTopUp()
+        try actions.startTopUp(plugged: false)
         #expect(try actions.setLimit(90).limit == 90)
         #expect(backend.limit == 90)
         #expect(file.load(fallback: AppState()).topUp.active == false)
@@ -241,7 +276,7 @@ import Testing
         let (actions, backend, _) = actions(limit: 80)
         backend.supported = false
         #expect(throws: ChargeLimitError.unsupported) { try actions.setLimit(80) }
-        #expect(throws: ChargeLimitError.unsupported) { try actions.startTopUp() }
+        #expect(throws: ChargeLimitError.unsupported) { try actions.startTopUp(plugged: true) }
     }
 }
 

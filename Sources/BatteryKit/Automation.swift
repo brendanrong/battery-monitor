@@ -31,9 +31,10 @@ public enum TopUpAction: Equatable, Sendable {
 
 public enum TopUpPolicy {
     /// Starting does nothing when there is no limit to lift, or when a top up is already running.
-    public static func start(_ state: TopUpState, currentLimit: Int) -> (TopUpState, TopUpAction) {
+    /// `plugged` is whether the Mac is on the adapter right now.
+    public static func start(_ state: TopUpState, currentLimit: Int, plugged: Bool) -> (TopUpState, TopUpAction) {
         guard !state.active, currentLimit < 100 else { return (state, .none) }
-        return (TopUpState(active: true, previousLimit: currentLimit), .setLimit(100))
+        return (TopUpState(active: true, previousLimit: currentLimit, pluggedSinceStart: plugged), .setLimit(100))
     }
 
     public static func stop(_ state: TopUpState) -> (TopUpState, TopUpAction) {
@@ -99,11 +100,11 @@ public struct ChargeActions: Sendable {
     }
 
     @discardableResult
-    public func startTopUp() throws -> TopUpState {
+    public func startTopUp(plugged: Bool) throws -> TopUpState {
         let current = try state()
         var saved = stateFile.load(fallback: AppState())
         guard current.isLimited || saved.topUp.active else { throw Failure.noLimitToLift }
-        let (topUp, action) = TopUpPolicy.start(saved.topUp, currentLimit: current.limit)
+        let (topUp, action) = TopUpPolicy.start(saved.topUp, currentLimit: current.limit, plugged: plugged)
         if case let .setLimit(percent) = action { try controller.apply(percent) }
         saved.topUp = topUp
         try stateFile.save(saved)

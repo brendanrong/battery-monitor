@@ -14,6 +14,8 @@ if command -v xcodegen >/dev/null 2>&1; then
   xcodebuild -project BatteryMonitor.xcodeproj -scheme BatteryMonitorApp -configuration Release \
     -derivedDataPath build/xcode -quiet build
   ditto "build/xcode/Build/Products/Release/Battery Monitor.app" "$STAGE"
+  # Xcode's own copy has the same bundle id. Remove it, so macOS only ever finds one Battery Monitor here.
+  rm -r "build/xcode/Build/Products/Release/Battery Monitor.app"
 else
   echo "xcodegen not found: building without Shortcuts actions" >&2
   swift build -c release
