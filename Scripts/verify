@@ -56,11 +56,12 @@ def skip(name, detail):
 
 
 def run(cmd, env=None, **kwargs):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env or ENV, **kwargs)
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors="replace", env=env or ENV, **kwargs)
 
 
 def shell(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True).stdout
+    # ioreg's full listing can hold bytes that are not valid text, such as a device's raw name. Replace them.
+    return subprocess.run(cmd, capture_output=True).stdout.decode("utf-8", "replace")
 
 
 def ioreg():
