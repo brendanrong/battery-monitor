@@ -3,7 +3,8 @@
 
   Scripts/verify               build, tests, bundle, readings against macOS tools, the flow drawing,
                                two runs of the real app (about three minutes), the energy list
-                               (the menu bar and panel checks need the screen unlocked, and are skipped if it is locked)
+                               (the menu bar and panel checks need the menu bar visible: they are skipped when the
+                               screen is locked or a full-screen app or screen share is in front)
   Scripts/verify --live-limit  also sets the macOS charge limit, runs a top up, watches charging stop
                                if the battery is charging above 80%, then puts the limit back
 
@@ -36,8 +37,9 @@ ENV = dict(os.environ, BATTERY_MONITOR_HOME=str(HOME), BATTERY_MONITOR_ALLOW_SEC
 checks = []
 
 
-# Checks that read the menu bar. With the screen locked macOS shows no menu bar items for any app,
-# so these are skipped with a note instead of failing for a reason that has nothing to do with the app.
+# Checks that read the menu bar. With the screen locked, or a full-screen app or screen share in front,
+# macOS shows no menu bar items for any app. These are then skipped with a note instead of failing for a
+# reason that has nothing to do with the app.
 SCREEN_CHECKS = {"menu bar item", "the saved setting survives a restart", "panel opens on a press", "panel closes again",
                  "CPU with the panel open under 10%", "a setting changed while running shows up"}
 SCREEN_LOCKED = False
@@ -45,7 +47,8 @@ SCREEN_LOCKED = False
 
 def record(name, ok, detail):
     if SCREEN_LOCKED and name in SCREEN_CHECKS:
-        return skip(name, "the screen is locked, so macOS shows no menu bar items: unlock the Mac and run this again")
+        return skip(name, "macOS is showing no menu bar items for any app (the screen is locked, or a full-screen app "
+                          "or screen share is in front): run this again with the menu bar visible")
     checks.append({"name": name, "pass": bool(ok), "detail": detail})
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}", flush=True)
 
@@ -379,7 +382,7 @@ if BINARY.exists():
             skip("menu bar item", "this shell has no accessibility permission, so the app cannot be inspected from outside")
             outside = None
         if alive and outside:
-            SCREEN_LOCKED = bool(outside.get("screenLocked"))
+            SCREEN_LOCKED = bool(outside.get("screenLocked")) or outside.get("menuBarShowing") is False
             items = outside["menuBarItems"]
             title = items[0]["title"] if items else ""
             percent = f"{ioreg()['CurrentCapacity']}%"

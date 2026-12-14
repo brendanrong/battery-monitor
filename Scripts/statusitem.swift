@@ -58,6 +58,15 @@ if let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
     output["screenLocked"] = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
 }
 
+// With a full-screen app or a screen share in front, macOS hides the menu bar and reports no items for
+// any app. Control Center always has items when the bar is showing, so it is the reference.
+if let controlCenter = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first,
+   let bar = attribute(AXUIElementCreateApplication(controlCenter.processIdentifier), "AXExtrasMenuBar") {
+    output["menuBarShowing"] = !children(bar as! AXUIElement).isEmpty
+} else if AXIsProcessTrusted() {
+    output["menuBarShowing"] = false
+}
+
 // Where the notch ends on the main screen, if it has one: items left of this are hidden behind it.
 if let clear = NSScreen.main?.auxiliaryTopRightArea {
     output["notchRight"] = Int(clear.minX)

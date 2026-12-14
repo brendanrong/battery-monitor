@@ -76,7 +76,7 @@ Scripts/verify
 Scripts/verify --live-limit
 ```
 
-The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app several times (about five minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`. The menu bar and panel checks need the screen unlocked; with it locked they are skipped with a note.
+The first builds, runs the unit tests, compares the app's readings with `pmset`, `ioreg` and `system_profiler`, measures the flow drawing, and runs the real app several times (about five minutes, with the panel and the window opening for a few seconds). The second also sets the limit to 80%, runs Top Ups, and puts the limit back. If the battery is charging above 80% at the time, it also waits for charging to stop. Both write `build/verify-result.json`. The menu bar and panel checks need the menu bar visible. When the screen is locked, or a full-screen app or a screen share is in front, macOS shows no menu bar items for any app, and those checks are skipped with a note. Do not run the checks during a call: they open the panel and the dashboard window for a few seconds.
 
 Settings, schedules and history saved during the checks go to a temporary folder. Two things still go to the app's own macOS preferences: where its menu bar item sits and where its window was.
 
