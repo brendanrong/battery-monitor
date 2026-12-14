@@ -124,22 +124,12 @@ struct GetBatteryTemperatureIntent: AppIntent {
 
 struct GetBatteryStateIntent: AppIntent {
     static var title: LocalizedStringResource = "Get Battery State"
-    static var description = IntentDescription("Returns one of: Charging, Holding, Full, On battery, Charger too weak, Topping up.")
+    static var description = IntentDescription("Returns one of: Charging, Holding, Full, On battery, On battery while plugged in, Charger too weak, Topping up.")
     static var openAppWhenRun = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let reading = try IntentSupport.reading()
-        return .result(value: Self.name(reading, toppingUp: IntentSupport.actions.topUp.active))
-    }
-
-    static func name(_ reading: BatteryReading, toppingUp: Bool) -> String {
-        if PowerFlow(reading).mode == .chargerTooWeak { return "Charger too weak" }
-        switch reading.state {
-        case .onBattery: return "On battery"
-        case .charging: return toppingUp ? "Topping up" : "Charging"
-        case .full: return "Full"
-        case .pluggedNotCharging: return "Holding"
-        }
+        return .result(value: BatteryText.stateName(reading, toppingUp: IntentSupport.actions.topUp.active))
     }
 }
 

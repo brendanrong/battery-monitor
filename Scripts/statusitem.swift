@@ -53,18 +53,9 @@ default: output["activationPolicy"] = "unknown"
 }
 output["bundleIdentifier"] = running?.bundleIdentifier ?? ""
 
-// With the screen locked, macOS shows no menu bar items for any app, so nothing here can be checked.
+// Reported for context only. A locked screen does not hide the item from the accessibility API.
 if let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
     output["screenLocked"] = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
-}
-
-// With a full-screen app or a screen share in front, macOS hides the menu bar and reports no items for
-// any app. Control Center always has items when the bar is showing, so it is the reference.
-if let controlCenter = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first,
-   let bar = attribute(AXUIElementCreateApplication(controlCenter.processIdentifier), "AXExtrasMenuBar") {
-    output["menuBarShowing"] = !children(bar as! AXUIElement).isEmpty
-} else if AXIsProcessTrusted() {
-    output["menuBarShowing"] = false
 }
 
 // Where the notch ends on the main screen, if it has one: items left of this are hidden behind it.
@@ -74,7 +65,13 @@ if let clear = NSScreen.main?.auxiliaryTopRightArea {
 
 let app = AXUIElementCreateApplication(pid)
 var items: [AXUIElement] = []
-if let extras = attribute(app, "AXExtrasMenuBar") {
+// The accessibility result code for the app's own menu bar area: 0 when it has one. -25212 (no value)
+// is what macOS returns when the app has no item in the bar, which includes an item macOS has dropped
+// because the bar is full.
+var extrasValue: AnyObject?
+let extrasResult = AXUIElementCopyAttributeValue(app, "AXExtrasMenuBar" as CFString, &extrasValue)
+output["extrasResult"] = Int(extrasResult.rawValue)
+if extrasResult == .success, let extras = extrasValue {
     items = children(extras as! AXUIElement)
 }
 output["menuBarItems"] = items.map { item -> [String: Any] in

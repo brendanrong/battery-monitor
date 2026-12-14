@@ -254,7 +254,7 @@ private struct OverviewPage: View {
         let values = FlowValues(flow)
         return Card(title: "Power flow") {
             HStack(spacing: 18) {
-                strip("Adapter", flow.adapterW > 0 ? BatteryText.watts(flow.adapterW) : "Unplugged", FlowRenderer.adapterColor)
+                strip("Adapter", reading.externalConnected ? BatteryText.watts(flow.adapterW) : "Unplugged", FlowRenderer.adapterColor)
                 strip("MacBook", BatteryText.watts(flow.macW), FlowRenderer.macColor)
                 strip("Battery", BatteryText.watts(flow.batteryW, signed: true), FlowRenderer.batteryColor)
                 Spacer()

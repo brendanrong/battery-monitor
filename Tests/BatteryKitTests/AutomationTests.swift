@@ -135,12 +135,24 @@ import Testing
         #expect(PowerFlow(draining).mode == .onBattery)
         #expect(BatteryText.statusSentence(draining, limit: limit80, toppingUp: false)
             == "The charge is above your 80% limit, so macOS is running your Mac from the battery until it comes down to 80%.")
+        // Shortcuts must not call this state "Holding": the battery is running the Mac.
+        #expect(BatteryText.stateName(draining, toppingUp: false) == "On battery while plugged in")
         // The same flow with no limit set is something else: a charger that is giving nothing.
         #expect(BatteryText.statusSentence(draining, limit: nil, toppingUp: false)
             == "Plugged in, but the adapter is supplying almost nothing, so the battery is running your Mac.")
         // At the limit with the battery resting, the old sentence still applies.
         #expect(BatteryText.statusSentence(reading(percent: 80, charging: false, plugged: true, amps: 0), limit: limit80, toppingUp: false)
             == "Holding at your 80% limit. Your Mac is running on the adapter and the battery is resting.")
+    }
+
+    @Test func stateNamesForShortcuts() {
+        #expect(BatteryText.stateName(reading(percent: 60, charging: true, plugged: true, amps: 1500), toppingUp: false) == "Charging")
+        #expect(BatteryText.stateName(reading(percent: 90, charging: true, plugged: true, amps: 1500), toppingUp: true) == "Topping up")
+        #expect(BatteryText.stateName(reading(percent: 80, charging: false, plugged: true, amps: 0), toppingUp: false) == "Holding")
+        #expect(BatteryText.stateName(reading(percent: 100, charging: false, plugged: true, amps: 0), toppingUp: false) == "Full")
+        #expect(BatteryText.stateName(reading(percent: 55, charging: false, plugged: false, amps: -1500), toppingUp: false) == "On battery")
+        #expect(BatteryText.stateName(reading(percent: 55, charging: false, plugged: true, amps: -700, powerIn: 29600), toppingUp: false) == "Charger too weak")
+        #expect(BatteryText.stateName(reading(percent: 88, charging: false, plugged: true, amps: -2200, powerIn: 400), toppingUp: false) == "On battery while plugged in")
     }
 
     @Test func aTopUpWaitingForPowerIsMentionedOnBattery() {

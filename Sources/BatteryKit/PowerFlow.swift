@@ -95,6 +95,12 @@ public struct PowerFlow: Equatable, Sendable {
     public func watts(from: Node, to: Node) -> Double {
         streams.first { $0.from == from && $0.to == to }?.watts ?? 0
     }
+
+    /// Plugged in, yet the battery is doing the work. macOS does this itself when the charge is above
+    /// the limit, to bring it down. It is not the battery resting.
+    public func batteryRunsMacWhilePlugged(_ reading: BatteryReading) -> Bool {
+        reading.externalConnected && mode == .onBattery && macW >= Self.restingBand
+    }
 }
 
 public extension BatteryReading {
@@ -111,9 +117,7 @@ public extension BatteryText {
         let flow = PowerFlow(reading)
         let limited = limit?.isLimited == true
         let target = limited ? limit!.limit : 100
-        // Plugged in, yet the battery is doing the work. macOS does this itself when the charge is above
-        // the limit, to bring it down. It is not the battery resting.
-        if reading.externalConnected, flow.mode == .onBattery, flow.macW >= PowerFlow.restingBand {
+        if flow.batteryRunsMacWhilePlugged(reading) {
             if limited, reading.percent > target {
                 return "The charge is above your \(target)% limit, so macOS is running your Mac from the battery until it comes down to \(target)%."
             }
@@ -146,6 +150,19 @@ public extension BatteryText {
                 return "Holding at your \(target)% limit. Your Mac is running on the adapter and the battery is resting."
             }
             return "Charging is paused. Your Mac is running on the adapter and the battery is resting."
+        }
+    }
+
+    /// One short name for the state, for Shortcuts.
+    static func stateName(_ reading: BatteryReading, toppingUp: Bool) -> String {
+        let flow = PowerFlow(reading)
+        if flow.mode == .chargerTooWeak { return "Charger too weak" }
+        if flow.batteryRunsMacWhilePlugged(reading) { return "On battery while plugged in" }
+        switch reading.state {
+        case .onBattery: return "On battery"
+        case .charging: return toppingUp ? "Topping up" : "Charging"
+        case .full: return "Full"
+        case .pluggedNotCharging: return "Holding"
         }
     }
 
