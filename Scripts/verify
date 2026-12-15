@@ -213,6 +213,21 @@ tool = ROOT / "build" / "statusitem"
 compiled = run(["swiftc", "-O", "Scripts/statusitem.swift", "-o", str(tool)])
 sensors_built = run(["swiftc", "-O", "Scripts/sensors.swift", "-o", str(SENSORS)])
 
+# The menu bar icon carries the charge inside the battery shape. Two charges must draw differently, a longer
+# number or a bolt must make a wider icon, and each must be a real drawing, not a blank.
+if BINARY.exists():
+    icons = {}
+    for label, args in {"18": ["18"], "92 charging": ["92", "--charging"], "100 charging": ["100", "--charging"]}.items():
+        path = HOME / f"icon-{label.replace(' ', '-')}.png"
+        out = run([str(BINARY), "--icon", str(path)] + args)
+        icons[label] = (out.returncode, image_stats(path) if path.exists() else (0, 0, 0), path.read_bytes() if path.exists() else b"")
+    widths = [icons[label][1][0] for label in ("18", "92 charging", "100 charging")]
+    record("menu bar icon holds the charge",
+           all(code == 0 and stats[2] >= 3 for code, stats, _ in icons.values())
+           and len({data for _, _, data in icons.values()}) == 3 and widths[0] < widths[1] < widths[2],
+           f"drawn at 18%, 92% charging and 100% charging: {widths} pixels wide, "
+           f"{[icons[label][1][2] for label in icons]} colours, all three different")
+
 # 4. Readings against macOS's own tools, read back to back
 mine = dump() if BINARY.exists() else None
 if mine is None:

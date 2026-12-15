@@ -96,6 +96,14 @@ public struct PowerFlow: Equatable, Sendable {
         streams.first { $0.from == from && $0.to == to }?.watts ?? 0
     }
 
+    /// One step of a drawn value gliding toward its target: about two thirds of the way in a quarter of a second,
+    /// and exactly on the target once it is within a fiftieth of a watt.
+    public static func eased(_ shown: Double, toward target: Double, elapsed: Double, timeConstant: Double = 0.25) -> Double {
+        guard elapsed > 0 else { return shown }
+        let next = target + (shown - target) * exp(-elapsed / timeConstant)
+        return abs(next - target) < 0.02 ? target : next
+    }
+
     /// Plugged in, yet the battery is doing the work. macOS does this itself when the charge is above
     /// the limit, to bring it down. It is not the battery resting.
     public func batteryRunsMacWhilePlugged(_ reading: BatteryReading) -> Bool {

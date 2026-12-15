@@ -35,80 +35,86 @@ struct FlowValues: Equatable {
 struct LiveFlow: View {
     var values: FlowValues
     var active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         FlowDiagram(values: values, active: active)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.9), value: values)
     }
 }
 
 /// Light drifts along each stream in the direction the power is going, faster when more is flowing.
-struct FlowDiagram: View, Animatable {
+/// The streams ease toward new values inside the same 24 frames a second that move the light. A SwiftUI
+/// animation would redraw at the screen's full rate for as long as it runs, and with a new value every
+/// second that is nearly always.
+struct FlowDiagram: View {
     var values: FlowValues
     /// False while the panel or window holding the diagram is not showing. The animation stops, so it costs nothing.
     var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clock = FlowClock()
 
-    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
-        get { .init(values.adapterToBattery, .init(values.adapterToMac, values.batteryToMac)) }
-        set {
-            values.adapterToBattery = newValue.first
-            values.adapterToMac = newValue.second.first
-            values.batteryToMac = newValue.second.second
-        }
-    }
-
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || !active)) { timeline in
-            FlowCanvas(
-                values: values,
-                phases: reduceMotion ? [0, 0, 0] : clock.advance(to: timeline.date, values: values),
-                showsMotion: !reduceMotion
-            )
+            if reduceMotion {
+                FlowCanvas(values: values, phases: [0, 0, 0], showsMotion: false)
+            } else {
+                let frame = clock.advance(to: timeline.date, toward: values)
+                // The streams glide; the figures printed on them are the real ones straight away.
+                FlowCanvas(values: frame.shown, labels: values, phases: frame.phases, showsMotion: true)
+            }
         }
     }
 }
 
-/// Keeps each stream's light moving smoothly while its speed changes.
+/// Keeps each stream's light moving smoothly while its speed changes, and its width gliding to new values.
 final class FlowClock {
     private var last: Date?
     private var phases = [0.0, 0.0, 0.0]
+    private var shown: FlowValues?
 
     /// Trips along the stream per second. A trickle drifts, a heavy load moves briskly.
     static func speed(watts: Double) -> Double {
         0.12 + 0.45 * min(1, max(0, watts) / 60)
     }
 
-    func advance(to date: Date, values: FlowValues) -> [Double] {
+    func advance(to date: Date, toward target: FlowValues) -> (shown: FlowValues, phases: [Double]) {
         let elapsed = min(0.1, max(0, last.map { date.timeIntervalSince($0) } ?? 0))
         last = date
-        for (index, watts) in values.all.enumerated() {
+        // The first frame starts at the real values: nothing grows in from zero when the panel opens.
+        let from = shown ?? target
+        let now = FlowValues(
+            adapterToBattery: PowerFlow.eased(from.adapterToBattery, toward: target.adapterToBattery, elapsed: elapsed),
+            adapterToMac: PowerFlow.eased(from.adapterToMac, toward: target.adapterToMac, elapsed: elapsed),
+            batteryToMac: PowerFlow.eased(from.batteryToMac, toward: target.batteryToMac, elapsed: elapsed)
+        )
+        shown = now
+        for (index, watts) in now.all.enumerated() {
             phases[index] = (phases[index] + elapsed * Self.speed(watts: watts)).truncatingRemainder(dividingBy: 1)
         }
-        return phases
+        return (now, phases)
     }
 }
 
 /// One still frame of the diagram. Everything it draws comes from its inputs, so a frame can be checked.
 struct FlowCanvas: View {
     var values: FlowValues
+    /// The figures printed on the streams, when they differ from the sizes drawn because a stream is still gliding.
+    var labels: FlowValues?
     var phases: [Double]
     var showsMotion: Bool
 
     var body: some View {
         Canvas { context, size in
-            FlowRenderer(values: values, phases: phases, showsMotion: showsMotion).draw(&context, size: size)
+            FlowRenderer(values: values, labels: labels ?? values, phases: phases, showsMotion: showsMotion).draw(&context, size: size)
         }
         .accessibilityElement()
         .accessibilityLabel("Power flow")
-        .accessibilityValue(values.spoken)
+        .accessibilityValue((labels ?? values).spoken)
     }
 }
 
 struct FlowRenderer {
     var values: FlowValues
+    var labels: FlowValues
     var phases: [Double]
     var showsMotion: Bool
 
@@ -175,7 +181,7 @@ struct FlowRenderer {
                 color: ribbon.color, opacity: Double(shown[index]), phase: phases[index]
             )
             if shown[index] > 0.5 {
-                let label = Text(BatteryText.watts(watts[index]))
+                let label = Text(BatteryText.watts(labels.all[index]))
                     .font(.system(size: 12, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(.primary)
                 let centre = (ribbon.from + ribbon.to + thickness[index]) / 2

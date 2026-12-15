@@ -57,6 +57,24 @@ import Testing
         #expect(LivePower(adapterSensorW: -0.02, batterySensorW: 12)?.adapterW == 0)
     }
 
+    @Test func aDrawnValueGlidesToItsTargetAndStopsThere() {
+        // No time passed: nothing moves.
+        #expect(PowerFlow.eased(10, toward: 50, elapsed: 0) == 10)
+        // A quarter of a second covers about 63% of the way.
+        #expect(abs(PowerFlow.eased(10, toward: 50, elapsed: 0.25) - 35.28) < 0.01)
+        // Frame by frame it only ever moves toward the target, never past it, and lands on it within two seconds.
+        var value = 10.0
+        for _ in 0..<48 {
+            let next = PowerFlow.eased(value, toward: 50, elapsed: 1.0 / 24)
+            #expect(next >= value && next <= 50)
+            value = next
+        }
+        #expect(value == 50)
+        // Downward too.
+        #expect(abs(PowerFlow.eased(50, toward: 10, elapsed: 0.25) - 24.72) < 0.01)
+        #expect(PowerFlow.eased(10.01, toward: 10, elapsed: 0.04) == 10)
+    }
+
     @Test func sensorFloatsAreLittleEndian() {
         // 57.77 as a 32-bit float is 0x4267147B.
         let value = SMCReader.Value(type: "flt ", bytes: [0x7B, 0x14, 0x67, 0x42])

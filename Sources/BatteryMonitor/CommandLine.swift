@@ -17,6 +17,7 @@ enum CLI {
                                          change a setting, for example: --setting menu-bar-power on
     BatteryMonitor --energy              print the apps using the most power over two seconds
     BatteryMonitor --snapshot <png> [--dashboard] [--dark]
+    BatteryMonitor --icon <png> <percent> [--charging] [--light]
                                          draw the panel or the dashboard to a PNG file
     BatteryMonitor --flow-frames <dir> [--fixtures <dir>]
                                          draw still frames of the power flow in each of its four states,
@@ -37,6 +38,17 @@ enum CLI {
             return setting(arguments.dropFirst().first, arguments.dropFirst(2).first)
         case "--energy":
             return energy()
+        case "--icon":
+            guard arguments.count >= 3, let percent = Int(arguments[2]) else { return fail("Usage: BatteryMonitor --icon <png> <percent> [--charging] [--light]") }
+            guard let bitmap = MenuBarIcon.preview(percent: percent, charging: arguments.contains("--charging"), dark: !arguments.contains("--light")),
+                  let png = bitmap.representation(using: .png, properties: [:]) else { return fail("Could not draw the icon") }
+            do {
+                try png.write(to: URL(fileURLWithPath: arguments[1]))
+            } catch {
+                return fail("Could not write \(arguments[1]): \(error.localizedDescription)")
+            }
+            print("\(bitmap.pixelsWide) x \(bitmap.pixelsHigh)")
+            return 0
         case "--snapshot":
             guard arguments.count >= 2 else { print(usage); return 64 }
             return snapshot(to: arguments[1], dashboard: arguments.contains("--dashboard"), dark: arguments.contains("--dark"))

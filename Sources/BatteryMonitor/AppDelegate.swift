@@ -28,7 +28,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             button.target = self
             button.action = #selector(statusItemPressed(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.imagePosition = .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             button.setAccessibilityLabel("Battery Monitor")
         }
@@ -78,16 +77,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let button = statusItem?.button else { return }
         let reading = model.reading
         let settings = model.settings
-        let title = BatteryText.menuBarTitle(
+        // Everything the item says, for VoiceOver and for anything reading it from outside.
+        let spoken = BatteryText.menuBarTitle(
             reading, showPercent: settings.menuBarShowsPercent, showPower: settings.menuBarShowsPower,
             showTemperature: settings.menuBarShowsTemperature
         )
+        // With the percentage on, it is drawn inside the battery shape, so the text beside it leaves it out.
+        let inside = settings.menuBarShowsPercent && reading != nil
+        let title = inside
+            ? BatteryText.menuBarTitle(reading, showPercent: false, showPower: settings.menuBarShowsPower,
+                                       showTemperature: settings.menuBarShowsTemperature)
+            : spoken
         if button.title != title { button.title = title }
-        let symbol = BatteryText.symbolName(reading)
-        if button.image?.name() != symbol {
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            image?.setName(symbol)
-            button.image = image
+        button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        button.setAccessibilityTitle(spoken)
+        if inside, let reading {
+            let charging = reading.state == .charging
+            if button.image?.name() != MenuBarIcon.name(percent: reading.percent, charging: charging) {
+                button.image = MenuBarIcon.image(percent: reading.percent, charging: charging)
+            }
+        } else {
+            let symbol = BatteryText.symbolName(reading)
+            if button.image?.name() != symbol {
+                let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                image?.setName(symbol)
+                button.image = image
+            }
         }
     }
 

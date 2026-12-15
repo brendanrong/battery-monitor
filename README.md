@@ -4,7 +4,7 @@ A menu bar battery monitor for one Mac, in the spirit of AlDente. It shows where
 
 ## What it does
 
-- **Menu bar:** a battery symbol and the charge. Battery power and temperature can be added in Settings.
+- **Menu bar:** a battery shape with the charge written inside it, and a bolt while charging. Battery power and temperature can be added beside it in Settings. With the percentage switched off, it is a plain battery symbol.
 - **Panel:** the charge limit, a Top Up button, the charge bar, one sentence saying what is happening, and the power flow.
 - **Dashboard window:** the flow at full width, graphs of charge, battery power and temperature over 24 hours, specifications, the apps using the most power, and keep awake.
 - **Schedule:** set the charge limit or start a Top Up at a set time, daily, on weekdays or on chosen days.
