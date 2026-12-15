@@ -2,6 +2,8 @@
 
 A menu bar battery monitor for one Mac, in the spirit of AlDente. It shows where the power is going as an animated flow, and sets the charge limit built into macOS.
 
+The landing page, with what the app does, what it cannot do, how to build it and the release notes, is `docs/index.html`. Open it in a browser.
+
 ## What it does
 
 - **Menu bar:** a battery shape with the charge written inside it, and a bolt while charging. Battery power and temperature can be added beside it in Settings. With the percentage switched off, it is a plain battery symbol.
@@ -13,7 +15,7 @@ A menu bar battery monitor for one Mac, in the spirit of AlDente. It shows where
 
 ## The power flow
 
-Stream thickness is watts, on a fixed scale where the full height is 90 W. A stream is green when the power goes into the battery and blue when it goes to the Mac. Light drifts along each stream in the direction of the power, faster when more is flowing. The animation runs only while the panel or the window is showing. With Reduce Motion on, nothing drifts and the streams change size at once.
+Stream thickness is watts, on a fixed scale where the full height is 90 W. A stream is green when the power goes into the battery and red when it goes to the Mac. Light drifts along each stream in the direction of the power, faster when more is flowing. The animation runs only while the panel or the window is showing. With Reduce Motion on, nothing drifts and the streams change size at once.
 
 The four shapes: charging (the adapter feeds the battery and the Mac), holding (the adapter feeds the Mac, the battery rests), on battery, and charger too weak (the battery covers what the adapter cannot).
 

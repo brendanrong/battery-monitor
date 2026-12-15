@@ -125,7 +125,7 @@ struct FlowRenderer {
     static let minimumNode: CGFloat = 44
     static let adapterColor = Color(red: 0.96, green: 0.68, blue: 0.18)
     static let batteryColor = Color(red: 0.25, green: 0.76, blue: 0.46)
-    static let macColor = Color(red: 0.36, green: 0.57, blue: 0.98)
+    static let macColor = Color(red: 0.92, green: 0.27, blue: 0.33)
     static let temperatureColor = Color(red: 0.98, green: 0.52, blue: 0.14)
 
     /// How fully a stream is shown: it fades in over its first watt.
@@ -165,7 +165,7 @@ struct FlowRenderer {
         // Where each stream leaves its source and arrives at its sink, stacked and centred on the node.
         let adapterStart = adapterBox.midY - (thickness[0] + thickness[1]) / 2
         let macStart = macBox.midY - (thickness[1] + thickness[2]) / 2
-        // A stream takes the colour of where the power is going: green into the battery, blue into the Mac.
+        // A stream takes the colour of where the power is going: green into the battery, red into the Mac.
         let ribbons: [(from: CGFloat, to: CGFloat, color: Color)] = [
             (adapterStart, batterySinkBox.midY - thickness[0] / 2, Self.batteryColor),
             (adapterStart + thickness[0], macStart, Self.macColor),

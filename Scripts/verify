@@ -127,7 +127,7 @@ def stream_runs(path):
         r, g, b = row[x]
         colour = None
         if max(r, g, b) - min(r, g, b) > 40:
-            colour = "green" if g >= b else "blue"
+            colour = "red" if r > g and r > b else "green" if g >= b else "blue"
         if colour == current:
             length += 1
         else:
@@ -346,7 +346,7 @@ if BINARY.exists():
            "; ".join(wrong) or "charging, holding and on battery match the three real captures; charger too weak uses made-up numbers, since no capture of it exists")
 
     # Measure the streams in the motion-off pictures: how many, which colour, and how thick.
-    colour_of = {"adapter>battery": "green", "adapter>mac": "blue", "battery>mac": "blue"}
+    colour_of = {"adapter>battery": "green", "adapter>mac": "red", "battery>mac": "red"}
     order = ["adapter>battery", "adapter>mac", "battery>mac"]
     wrong, notes = [], []
     for name, (mode, streams) in wanted_states.items():
@@ -452,6 +452,10 @@ if BINARY.exists():
             # any click elsewhere, by design, so on a Mac in use an attempt can be cut short. It is then tried
             # again, up to three times, and only an attempt that stayed open is measured.
             for attempt in range(3):
+                # Tell whoever is at the Mac, so a click does not close the panel mid-measurement. Best effort.
+                subprocess.run(["osascript", "-e", 'display notification "The panel will open for 8 seconds. Please do not click or type until it closes." with title "Battery Monitor check"'],
+                               capture_output=True)
+                time.sleep(2)
                 since = time.time()
                 press = subprocess.Popen([str(tool), str(proc.pid), "--press", "--hold", "8"], stdout=subprocess.PIPE, text=True)
                 time.sleep(1.5)

@@ -156,8 +156,9 @@ struct ChargeBar: View {
 
     private var tint: Color {
         switch reading.state {
-        case .charging, .full: return FlowRenderer.batteryColor
-        case .pluggedNotCharging: return FlowRenderer.macColor
+        // Green whenever the Mac is on the adapter. Red is the Mac's colour in the flow, and a red charge
+        // bar would read as a warning.
+        case .charging, .full, .pluggedNotCharging: return FlowRenderer.batteryColor
         case .onBattery: return Color.primary.opacity(0.55)
         }
     }
