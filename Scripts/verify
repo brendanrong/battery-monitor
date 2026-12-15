@@ -448,17 +448,25 @@ if BINARY.exists():
             record("due task ran once", len(runs) == 1 and runs[0]["outcome"] == "Done" and saved["tasks"][0].get("lastRun"),
                    f"runs {[(r['taskSummary'], r['outcome']) for r in runs]}")
 
-            # Open the panel for 8 seconds and measure the app's CPU while the flow animates.
-            press = subprocess.Popen([str(tool), str(proc.pid), "--press", "--hold", "8"], stdout=subprocess.PIPE, text=True)
-            time.sleep(1.5)
-            cpu_a, t_a = cpu_seconds(proc.pid), time.time()
-            time.sleep(6)
-            cpu_b, t_b = cpu_seconds(proc.pid), time.time()
-            pressed = json.loads(press.communicate(timeout=20)[0])
-            time.sleep(0.5)
-            log = events(trace)
-            opened = next((e for e in log if e["event"] == "panelOpened"), None)
-            closed_at = next((e["t"] for e in log if e["event"] == "panelClosed"), None)
+            # Open the panel for 8 seconds and measure the app's CPU while the flow animates. The panel closes on
+            # any click elsewhere, by design, so on a Mac in use an attempt can be cut short. It is then tried
+            # again, up to three times, and only an attempt that stayed open is measured.
+            for attempt in range(3):
+                since = time.time()
+                press = subprocess.Popen([str(tool), str(proc.pid), "--press", "--hold", "8"], stdout=subprocess.PIPE, text=True)
+                time.sleep(1.5)
+                cpu_a, t_a = cpu_seconds(proc.pid), time.time()
+                time.sleep(6)
+                cpu_b, t_b = cpu_seconds(proc.pid), time.time()
+                pressed = json.loads(press.communicate(timeout=20)[0])
+                time.sleep(0.5)
+                log = [e for e in events(trace) if e["t"] >= since - 0.5]
+                opened = next((e for e in log if e["event"] == "panelOpened"), None)
+                closed_at = next((e["t"] for e in log if e["event"] == "panelClosed"), None)
+                if not opened or closed_at is None or closed_at >= t_b:
+                    break
+                print(f"note  the panel was closed early on attempt {attempt + 1}, most likely by a click elsewhere", flush=True)
+                time.sleep(3)
             record("panel opens on a press",
                    bool(opened) and opened.get("visible") is True and opened.get("width") == 340 and pressed["panel"]["foundOpen"] is True,
                    f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, seen from outside={pressed['panel']['foundOpen']}" if opened else "the app never reported its panel open")
@@ -467,7 +475,7 @@ if BINARY.exists():
             if not opened:
                 record("CPU with the panel open under 10%", False, "the panel never opened, so there was nothing to measure")
             elif closed_at is not None and closed_at < t_b:
-                skip("CPU with the panel open under 10%", "the panel was closed early, most likely by a click elsewhere, so the measurement is not valid")
+                skip("CPU with the panel open under 10%", "the panel was closed early in all three attempts, most likely by clicks elsewhere, so the measurement is not valid")
             elif cpu_a is not None and cpu_b is not None:
                 share = (cpu_b - cpu_a) / (t_b - t_a) * 100
                 record("CPU with the panel open under 10%", share < 10, f"{share:.1f}% of one core over {t_b - t_a:.0f} s with the flow animating")
@@ -478,8 +486,8 @@ if BINARY.exists():
                 record("panel figures refresh every second", False, "the panel never opened")
                 record("panel figures match the live sensors within 0.5 W", False, "the panel never opened")
             elif closed_at is not None and closed_at < t_b:
-                skip("panel figures refresh every second", "the panel was closed early, most likely by a click elsewhere, so there are too few readings to judge")
-                skip("panel figures match the live sensors within 0.5 W", "the panel was closed early, most likely by a click elsewhere")
+                skip("panel figures refresh every second", "the panel was closed early in all three attempts, most likely by clicks elsewhere, so there are too few readings to judge")
+                skip("panel figures match the live sensors within 0.5 W", "the panel was closed early in all three attempts, most likely by clicks elsewhere")
             else:
                 shut_at = closed_at if closed_at is not None else t_b
                 live = [e for e in log if e["event"] == "reading" and opened["t"] <= e["t"] <= shut_at]
