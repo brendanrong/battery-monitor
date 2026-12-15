@@ -66,12 +66,24 @@ public final class SMCReader {
         return readings.max()
     }
 
+    /// Adapter power and battery power as the sensors read right now.
+    public func livePower() -> LivePower? {
+        guard let adapter = read("PDTR").flatMap(Self.decodeFloat),
+              let battery = read("SBAP").flatMap(Self.decodeFloat) else { return nil }
+        return LivePower(adapterSensorW: adapter, batterySensorW: battery)
+    }
+
+    /// A little-endian 32-bit float, the type the power and temperature sensors use.
+    public static func decodeFloat(_ value: Value) -> Double? {
+        guard value.type == "flt ", value.bytes.count == 4 else { return nil }
+        let bits = UInt32(value.bytes[0]) | UInt32(value.bytes[1]) << 8 | UInt32(value.bytes[2]) << 16 | UInt32(value.bytes[3]) << 24
+        return Double(Float(bitPattern: bits))
+    }
+
     public static func decodeTemperature(_ value: Value) -> Double? {
         switch value.type {
         case "flt ":
-            guard value.bytes.count == 4 else { return nil }
-            let bits = UInt32(value.bytes[0]) | UInt32(value.bytes[1]) << 8 | UInt32(value.bytes[2]) << 16 | UInt32(value.bytes[3]) << 24
-            return Double(Float(bitPattern: bits))
+            return decodeFloat(value)
         case "sp78":
             guard value.bytes.count == 2 else { return nil }
             let raw = Int16(bitPattern: UInt16(value.bytes[0]) << 8 | UInt16(value.bytes[1]))

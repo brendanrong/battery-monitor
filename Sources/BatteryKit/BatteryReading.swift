@@ -26,7 +26,7 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     public var adapterWatts: Int?
     public var systemPowerInMW: Int?
     public var systemLoadMW: Int?
-    /// Battery power as macOS's power telemetry reports it, in milliwatts. Negative while discharging.
+    /// Battery power in milliwatts, from the live sensors or else macOS's power telemetry. Negative while discharging.
     public var batteryTelemetryMW: Int?
     public var temperatureC: Double?
 
@@ -66,8 +66,8 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     }
 
     /// Power into the battery in watts. Negative while discharging.
-    /// macOS's power telemetry is used when present, because it is measured together with adapter power
-    /// and system load: the three add up. Voltage times current is the fallback on Macs without it.
+    /// The live sensor figure, or macOS's power telemetry, is used when present, because it is measured
+    /// together with adapter power and system load: the three add up. Voltage times current is the fallback.
     public var batteryPowerW: Double {
         if let batteryTelemetryMW { return Double(batteryTelemetryMW) / 1000 }
         return Double(voltageMV) * Double(amperageMA) / 1_000_000

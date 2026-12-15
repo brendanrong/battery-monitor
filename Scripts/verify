@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks the app against this Mac and writes build/verify-result.json.
 
-  Scripts/verify               build, tests, bundle, readings against macOS tools, the flow drawing,
-                               two runs of the real app (about three minutes), the energy list
+  Scripts/verify               build, tests, bundle, readings against macOS tools and the Mac's power sensors,
+                               the flow drawing, two runs of the real app (about three minutes), the energy list
   Scripts/verify --live-limit  also sets the macOS charge limit, runs a top up, watches charging stop
                                if the battery is charging above 80%, then puts the limit back
 
@@ -10,7 +10,8 @@ The app runs press the menu bar item and open the dashboard window for a few sec
 Settings, schedules and history the app saves during the checks go to a temporary folder. Two things
 still go to the app's own macOS preferences: where its menu bar item sits and where its window was.
 A check is skipped only when it cannot be run at all, and the note says why: no accessibility permission,
-the battery not charging above 80%, the panel closed early by a click, an idle Mac for the energy list.
+the battery not charging above 80%, the panel closed early by a click, an idle Mac for the energy list,
+ioreg's power figures not refreshing once during the two-minute run.
 A missing menu bar item is a failure, not a skip.
 Exit code: 0 when every check ran and passed, 1 when a check failed, 2 when none failed but some were skipped.
 The result file says "pass": true only for exit code 0.
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "build" / "Battery Monitor.app"
 BINARY = APP / "Contents" / "MacOS" / "BatteryMonitor"
 RESULT = ROOT / "build" / "verify-result.json"
+SENSORS = ROOT / "build" / "sensors"
 LIVE_LIMIT = "--live-limit" in sys.argv
 HOME = Path(tempfile.mkdtemp(prefix="battery-monitor-verify-"))
 # The app normally refuses to run twice. The test runs are allowed to, so they do not disturb a copy in use.
@@ -145,6 +147,36 @@ def events(trace):
     return [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
 
 
+def start_sensors(seconds, path):
+    """Samples the Mac's two power sensors ten times a second into a file. The tool shares no code with the app."""
+    return subprocess.Popen([str(SENSORS), str(seconds), "0.1"], stdout=open(path, "w"), stderr=subprocess.DEVNULL)
+
+
+def sensor_samples(path):
+    rows = []
+    for line in (Path(path).read_text().splitlines() if Path(path).exists() else []):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if "adapterSensorW" in row and "batterySensorW" in row:
+            rows.append(row)
+    return rows
+
+
+def sensor_gap(samples, at, adapter, battery, plugged, window=0.35):
+    """Smallest gap in watts between the app's adapter and battery figures and one sensor sample taken within
+    `window` seconds of the moment the app read them. None when no sample is that close.
+    The battery sensor counts power leaving the battery as positive; the app counts power going in."""
+    best = None
+    for s in samples:
+        if abs(s["t"] - at) <= window:
+            sensor_adapter = max(0.0, s["adapterSensorW"]) if plugged else 0.0
+            gap = max(abs(adapter - sensor_adapter), abs(battery + s["batterySensorW"]))
+            best = gap if best is None else min(best, gap)
+    return best
+
+
 def stop(proc):
     if proc.poll() is None:
         proc.send_signal(signal.SIGTERM)
@@ -179,6 +211,7 @@ record("Shortcuts actions are in the app", found == wanted,
        f"{len(found)} actions in the app's Shortcuts metadata: {sorted(found)}" if found else "the built app has no Shortcuts metadata")
 tool = ROOT / "build" / "statusitem"
 compiled = run(["swiftc", "-O", "Scripts/statusitem.swift", "-o", str(tool)])
+sensors_built = run(["swiftc", "-O", "Scripts/sensors.swift", "-o", str(SENSORS)])
 
 # 4. Readings against macOS's own tools, read back to back
 mine = dump() if BINARY.exists() else None
@@ -226,29 +259,33 @@ else:
     record("temperature: second sensor agrees", smc is not None and pack is not None and abs(smc - pack) <= 4,
            f"SMC cell sensor {smc} °C, battery pack {pack} °C")
 
-    # The flow against ioreg's power telemetry, within 0.5 W. macOS refreshes these numbers every so often,
-    # so the app and ioreg are read back to back until both reads fall inside the same refresh.
-    def telemetry():
-        t = ioreg().get("PowerTelemetryData", {})
-        signed = lambda v: v - 2 ** 64 if v >= 2 ** 63 else v
-        return {k: signed(t.get(k, 0)) / 1000 for k in ("SystemPowerIn", "SystemLoad", "BatteryPower")}
-
-    matched = None
-    for attempt in range(8):
-        before, shot, after = telemetry(), dump(), telemetry()
-        if shot and before == after:
-            matched = (shot["flow"], before, shot["externalConnected"])
-            break
-        time.sleep(2)
-    if matched is None:
-        record("flow vs ioreg within 0.5 W", False, "could not get the app and ioreg inside the same refresh in 8 tries")
+    # The flow against the Mac's power sensors, within 0.5 W. The sensors change every second, so a separate
+    # tool samples them ten times a second while the app is asked three times, and each answer is compared
+    # with the samples taken at the moment the app says it read.
+    sensor_file = HOME / "sensors-dump.jsonl"
+    shots = []
+    if sensors_built.returncode == 0:
+        sampler = start_sensors(20, sensor_file)
+        time.sleep(0.5)
+        for _ in range(3):
+            shot = dump()
+            if shot:
+                shots.append(shot)
+            time.sleep(1.3)
+        time.sleep(0.5)
+        stop(sampler)
+    samples = sensor_samples(sensor_file)
+    gaps = [sensor_gap(samples, s["flow"]["readAt"], s["flow"]["adapterW"], s["flow"]["batteryW"], s["externalConnected"]) for s in shots]
+    if not samples:
+        record("flow vs live sensors within 0.5 W", False, "the sensor tool gave no samples: " + (sensors_built.stderr.strip()[-200:] or "it printed nothing"))
+    elif len(shots) < 3 or any(g is None for g in gaps):
+        record("flow vs live sensors within 0.5 W", False, f"{len(shots)} of 3 app readings, gaps {gaps}: a reading had no sensor sample within 0.35 s of it")
     else:
-        flow, t, plugged = matched
-        adapter = t["SystemPowerIn"] if plugged else 0.0
-        worst = max(abs(flow["adapterW"] - adapter), abs(flow["batteryW"] - t["BatteryPower"]), abs(flow["macW"] - t["SystemLoad"]))
-        record("flow vs ioreg within 0.5 W", worst <= 0.5,
-               f"app: adapter {flow['adapterW']} battery {flow['batteryW']} Mac {flow['macW']} W; "
-               f"ioreg: SystemPowerIn {adapter:.2f} BatteryPower {t['BatteryPower']:.2f} SystemLoad {t['SystemLoad']:.2f} W; largest gap {worst:.2f} W")
+        told = "; ".join(f"adapter {s['flow']['adapterW']} battery {s['flow']['batteryW']} Mac {s['flow']['macW']} W" for s in shots)
+        record("flow vs live sensors within 0.5 W", max(gaps) <= 0.5,
+               f"three app readings ({told}) against {len(samples)} sensor samples: largest gap {max(gaps):.2f} W")
+    if shots:
+        flow = shots[-1]["flow"]
         into_mac = sum(st["watts"] for st in flow["streams"] if st["to"] == "mac")
         # Adapter power less battery power is what the Mac uses, to the hundredth of a watt, in every state.
         balance = flow["adapterW"] - flow["batteryW"] - flow["macW"]
@@ -359,6 +396,9 @@ if BINARY.exists():
         "hour": due.tm_hour, "minute": due.tm_min, "enabled": True, "createdAt": now - 600}]}))
     trace = HOME / "trace.jsonl"
     env = dict(ENV, BATTERY_MONITOR_TRACE=str(trace))
+    # The sensors are sampled for the whole run, to compare with what the running app shows and with ioreg.
+    run_sensor_file = HOME / "sensors-run.jsonl"
+    run_sampler = start_sensors(240, run_sensor_file) if sensors_built.returncode == 0 else None
     proc = subprocess.Popen([str(BINARY), "--no-prompts", "--keep-awake", "1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started = time.time()
     try:
@@ -408,7 +448,7 @@ if BINARY.exists():
                    bool(opened) and opened.get("visible") is True and opened.get("width") == 340 and pressed["panel"]["foundOpen"] is True,
                    f"app reports {opened.get('width')} x {opened.get('height')} visible={opened.get('visible')}, seen from outside={pressed['panel']['foundOpen']}" if opened else "the app never reported its panel open")
             record("panel closes again", closed_at is not None and pressed.get("closedAgain") is True,
-                   f"app events {[e['event'] for e in log]}, gone from outside={pressed.get('closedAgain')}")
+                   f"app events {[e['event'] for e in log if e['event'] != 'reading']}, gone from outside={pressed.get('closedAgain')}")
             if not opened:
                 record("CPU with the panel open under 10%", False, "the panel never opened, so there was nothing to measure")
             elif closed_at is not None and closed_at < t_b:
@@ -416,6 +456,31 @@ if BINARY.exists():
             elif cpu_a is not None and cpu_b is not None:
                 share = (cpu_b - cpu_a) / (t_b - t_a) * 100
                 record("CPU with the panel open under 10%", share < 10, f"{share:.1f}% of one core over {t_b - t_a:.0f} s with the flow animating")
+
+            # While the panel is open the running app takes a reading every second, and each one has to be what
+            # the sensors said at that moment.
+            if not opened:
+                record("panel figures refresh every second", False, "the panel never opened")
+                record("panel figures match the live sensors within 0.5 W", False, "the panel never opened")
+            elif closed_at is not None and closed_at < t_b:
+                skip("panel figures refresh every second", "the panel was closed early, most likely by a click elsewhere, so there are too few readings to judge")
+                skip("panel figures match the live sensors within 0.5 W", "the panel was closed early, most likely by a click elsewhere")
+            else:
+                shut_at = closed_at if closed_at is not None else t_b
+                live = [e for e in log if e["event"] == "reading" and opened["t"] <= e["t"] <= shut_at]
+                steps = [round(b["t"] - a["t"], 2) for a, b in zip(live, live[1:])]
+                distinct = len({(round(e["adapterW"], 2), round(e["batteryW"], 2)) for e in live})
+                record("panel figures refresh every second", len(live) >= 6 and max(steps) <= 1.5,
+                       f"{len(live)} readings in {shut_at - opened['t']:.1f} s with the panel open, longest wait {max(steps) if steps else 0} s, {distinct} different values")
+                run_samples = sensor_samples(run_sensor_file)
+                plugged_now = ioreg()["ExternalConnected"]
+                live_gaps = [sensor_gap(run_samples, e["t"], e["adapterW"], e["batteryW"], plugged_now) for e in live]
+                if not live or any(g is None for g in live_gaps):
+                    record("panel figures match the live sensors within 0.5 W", False,
+                           f"{len(live)} readings, {sum(g is None for g in live_gaps)} with no sensor sample within 0.35 s")
+                else:
+                    record("panel figures match the live sensors within 0.5 W", max(live_gaps) <= 0.5,
+                           f"{len(live)} readings from the running app against {len(run_samples)} sensor samples: largest gap {max(live_gaps):.2f} W")
 
             # Change another setting while the app runs: it should show within one refresh.
             run([str(BINARY), "--setting", "menu-bar-temperature", "on"])
@@ -440,8 +505,29 @@ if BINARY.exists():
                    f"{len(samples)} samples in {time.time() - started:.0f} s, gaps {gaps} s")
             record("keep awake ends when its time is up", "Battery Monitor: keep awake" not in shell(["pmset", "-g", "assertions"]),
                    "one minute session, assertion gone after two minutes")
+
+            # The sensors against ioreg. macOS refreshes ioreg's copy of the power figures about every 40 seconds.
+            # At each refresh during this run, the new ioreg figures have to be what the sensors read at that moment.
+            rows = [s for s in sensor_samples(run_sensor_file) if s.get("registryInMW") is not None and s.get("registryBatteryMW") is not None]
+            refreshes = []
+            for before, after in zip(rows, rows[1:]):
+                copy = (after["registryInMW"], after["registryBatteryMW"])
+                if copy != (before["registryInMW"], before["registryBatteryMW"]):
+                    near_by = [max(abs(copy[0] / 1000 - s["adapterSensorW"]), abs(copy[1] / 1000 + s["batterySensorW"]))
+                               for s in rows if -1.5 <= s["t"] - after["t"] <= 0.6]
+                    refreshes.append(min(near_by))
+            if refreshes:
+                record("live sensors vs ioreg within 0.5 W", max(refreshes) <= 0.5,
+                       f"ioreg refreshed {len(refreshes)} times in {rows[-1]['t'] - rows[0]['t']:.0f} s; "
+                       f"gap to the sensors at each refresh: {[round(g, 3) for g in refreshes]} W")
+            elif not rows:
+                record("live sensors vs ioreg within 0.5 W", False, "the sensor tool gave no samples")
+            else:
+                skip("live sensors vs ioreg within 0.5 W", f"ioreg's copy did not refresh once in {rows[-1]['t'] - rows[0]['t']:.0f} s, so there was nothing to compare")
     finally:
         stop(proc)
+        if run_sampler:
+            stop(run_sampler)
 
     # 8. Only one copy runs: a second launch hands its arguments to the first and exits, and the first opens its window
     trace2 = HOME / "trace-dashboard.jsonl"

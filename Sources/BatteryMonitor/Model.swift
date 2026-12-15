@@ -98,7 +98,7 @@ final class BatteryModel {
         (source.packTemperature(), source.smcTemperature())
     }
 
-    /// Readings refresh every 2 seconds while the panel or the dashboard is open, and every 10 seconds otherwise.
+    /// Readings refresh every second while the panel or the dashboard is open, and every 10 seconds otherwise.
     func setPanelVisible(_ visible: Bool) {
         panelVisible = visible
         scheduleRefresh()
@@ -129,7 +129,7 @@ final class BatteryModel {
     }
 
     private func scheduleRefresh() {
-        let interval: TimeInterval = panelVisible || dashboardVisible ? 2 : 10
+        let interval: TimeInterval = panelVisible || dashboardVisible ? 1 : 10
         if let refreshTimer, refreshTimer.timeInterval == interval { return }
         refreshTimer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -163,6 +163,7 @@ final class BatteryModel {
         syncFromDisk()
         guard let new = source.read() else { return }
         reading = new
+        Trace.reading(new)
         for alert in alerts.evaluate(new, settings: settings.alerts) {
             Notifier.post(alert)
         }

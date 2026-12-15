@@ -201,7 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 }
 
 /// Test hook. When `BATTERY_MONITOR_TRACE` names a file, the app appends one JSON line each time the panel
-/// or the dashboard opens or closes, so a script can confirm it really happened. It does nothing otherwise.
+/// or the dashboard opens or closes, and one for each reading it takes, so a script can confirm what
+/// really happened and when. It does nothing otherwise.
 @MainActor
 enum Trace {
     private static let path = ProcessInfo.processInfo.environment["BATTERY_MONITOR_TRACE"]
@@ -214,6 +215,18 @@ enum Trace {
             line["height"] = Int(size.height)
         }
         if let visible { line["visible"] = visible }
+        write(line, to: path)
+    }
+
+    /// The power figures of a reading the running app has just taken.
+    static func reading(_ reading: BatteryReading) {
+        guard let path, !path.isEmpty else { return }
+        let flow = PowerFlow(reading)
+        write(["event": "reading", "t": reading.timestamp.timeIntervalSince1970,
+               "adapterW": flow.adapterW, "batteryW": flow.batteryW, "macW": flow.macW], to: path)
+    }
+
+    private static func write(_ line: [String: Any], to path: String) {
         guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else { return }
         data.append(0x0A)
         if let handle = FileHandle(forWritingAtPath: path) {

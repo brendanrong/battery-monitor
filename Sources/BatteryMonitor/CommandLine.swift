@@ -89,6 +89,7 @@ enum CLI {
                 "adapterW": rounded(flow.adapterW),
                 "batteryW": rounded(flow.batteryW),
                 "macW": rounded(flow.macW),
+                "readAt": reading.timestamp.timeIntervalSince1970,
                 "streams": flow.streams.map { ["from": $0.from.rawValue, "to": $0.to.rawValue, "watts": rounded($0.watts)] },
             ],
             "topUp": ["active": model.state.topUp.active, "previousLimit": model.state.topUp.previousLimit],

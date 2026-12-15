@@ -36,10 +36,19 @@ public final class LiveBatterySource {
         smc?.batteryTemperature()
     }
 
+    /// Adapter and battery power from the sensors, or nil on a Mac that does not have them.
+    public func livePower() -> LivePower? {
+        smc?.livePower()
+    }
+
     public func read() -> BatteryReading? {
         guard let properties = rawProperties(), var reading = BatteryParser.parse(properties) else { return nil }
         if reading.temperatureC == nil {
             reading.temperatureC = packTemperature() ?? smcTemperature()
+        }
+        // The registry's power figures can be half a minute old. The sensors are current.
+        if let live = livePower() {
+            reading = reading.applying(live)
         }
         return reading
     }
