@@ -1,435 +1,338 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#19191b">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Battery Monitor: see where every watt goes</title>
-<meta name="description" content="A macOS menu bar app that shows power moving between your charger, your battery and your Mac, and sets the charge limit macOS already has.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='9' width='25' height='14' rx='4.5' fill='%2340c275'/%3E%3Crect x='28.5' y='13.5' width='2' height='5' rx='1' fill='%2340c275'/%3E%3C/svg%3E">
+<meta name="description" content="Battery Monitor is a tiny macOS menu bar app that shows power moving between your charger, your battery and your Mac, and sets the charge limit macOS already has.">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta property="og:title" content="Battery Monitor: see where every watt goes">
+<meta property="og:description" content="A live power flow in your menu bar, and a charge limit with no helper tool and no admin password. Free, built from source.">
+<meta property="og:image" content="https://brendanrong.github.io/battery-monitor/icon.png">
 <style>
   :root {
-    --ground: #19191b;
-    --sunk: #131314;
-    --raised: #242426;
-    --control: #303033;
-    --control-hover: #3a3a3e;
-    --line: #37373b;
-    --text: #f3f3f4;
-    --quiet: #a9a9af;
-    --adapter: #f5ad2e;
-    --battery: #40c275;
-    --mac: #eb4554;
-    --gutter: clamp(20px, 4.5vw, 72px);
-    --measure: 62ch;
-    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --red:#CC2540; --red-dark:#A31A31; --red-soft:#FCE4E8;
+    --ink:#1d1d1f; --body:#3c3c43; --muted:#6e6e73;
+    --bg:#fdf7f8; --card:#ffffff; --line:#f0dce0;
   }
-  *, *::before, *::after { box-sizing: border-box; }
-  html { background: var(--ground); color-scheme: dark; scroll-behavior: smooth; scroll-padding-top: 64px; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html { scroll-behavior:smooth; }
   body {
-    margin: 0;
-    background: var(--ground);
-    color: var(--text);
-    font: 400 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
-    font-variant-numeric: tabular-nums;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--body); background:var(--bg); font-size:18px; line-height:1.65; -webkit-font-smoothing:antialiased;
   }
-  ::selection { background: rgba(245, 173, 46, 0.34); color: #fff; }
-  html { scrollbar-color: #4a4a4f var(--ground); }
-  a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.22em; text-decoration-color: #77777d; }
-  a:hover { text-decoration-color: var(--text); }
-  :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 6px; }
-  h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.022em; text-wrap: balance; }
-  p { margin: 0; text-wrap: pretty; }
-  img { display: block; max-width: 100%; height: auto; }
-  figure { margin: 0; }
-  code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.86em; }
-  .skip { position: absolute; left: -999px; top: 8px; background: var(--text); color: var(--ground); padding: 8px 14px; border-radius: 999px; font-weight: 600; z-index: 10; }
-  .skip:focus { left: 12px; }
+  a { color:var(--red-dark); }
+  .wrap { max-width:880px; margin:0 auto; padding:0 24px; }
 
-  /* Top bar */
-  .bar {
-    position: sticky; top: 0; z-index: 5;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    height: 56px; padding: 0 var(--gutter);
-    background: var(--ground);
-    border-bottom: 1px solid var(--line);
+  .hero { text-align:center; padding:88px 24px 40px; }
+  .hero img.icon { width:156px; height:156px; }
+  h1 { font-size:64px; letter-spacing:-1.5px; line-height:1.05; color:var(--ink); margin:4px 0 14px; }
+  .tag { font-size:24px; color:var(--ink); font-weight:500; letter-spacing:-.2px; }
+  .sub { font-size:19px; color:var(--muted); max-width:580px; margin:10px auto 34px; }
+  .cta { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; background:var(--red); color:#fff; text-decoration:none; font-weight:600; font-size:18px; padding:15px 34px; border-radius:14px; transition:background .15s ease, transform .15s ease; }
+  .btn:hover { background:var(--red-dark); transform:translateY(-1px); }
+  .btn.ghost { background:transparent; color:var(--red-dark); border:1.5px solid var(--line); }
+  .btn.ghost:hover { background:var(--red-soft); border-color:var(--red-soft); transform:none; }
+  .req { font-size:15px; color:var(--muted); margin-top:18px; }
+
+  /* Illustration: the Battery Monitor panel, drawn in HTML so it stays crisp. The streams replay real readings. */
+  .shot-band { background:linear-gradient(180deg, var(--bg) 0%, #f9e6ea 100%); padding:24px 24px 72px; }
+  .stage { max-width:640px; margin:0 auto; display:flex; flex-direction:column; align-items:center; }
+  .panel { width:380px; max-width:100%; background:#1f1f21; border:1px solid rgba(0,0,0,.4); border-radius:16px; padding:16px; box-shadow:0 30px 70px rgba(90,10,35,.24), 0 3px 8px rgba(90,10,35,.12); color:#f5f5f7; font-size:13.5px; line-height:1.3; text-align:left; }
+  .panel .row { display:flex; align-items:center; gap:8px; }
+  .panel .pill { background:#2e2e31; border-radius:999px; padding:8px 14px; font-weight:600; white-space:nowrap; }
+  .panel .pill span { font-weight:400; }
+  .panel .pill.off { color:#7c7c82; margin-left:auto; }
+  .panel .pill.sq { padding:8px 11px; }
+  .panel .pill svg { width:15px; height:15px; display:block; fill:none; stroke:#d1d1d6; stroke-width:1.6; }
+  .panel .bar { margin-top:14px; height:26px; border-radius:8px; background:#2e2e31; overflow:hidden; }
+  .panel .bar i { display:flex; align-items:center; gap:6px; width:86%; height:100%; padding-left:10px; background:#40c275; border-radius:8px; font-style:normal; font-weight:700; color:#fff; }
+  .panel .bar svg { width:9px; height:13px; fill:#fff; }
+  .panel .says { margin-top:11px; color:#a1a1a6; font-size:14px; }
+  .flow { display:grid; grid-template-columns:50px minmax(0, 1fr) 50px; gap:9px; height:176px; margin-top:8px; }
+  .ends { position:relative; }
+  .node { position:absolute; left:0; right:0; transform:translateY(-50%); background:#2e2e31; border-radius:13px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-height:46px; padding:9px 0; }
+  .node svg { width:26px; height:17px; display:block; }
+  .node b { font-size:11.5px; font-weight:500; color:#a1a1a6; font-variant-numeric:tabular-nums; }
+  .track { position:relative; min-width:0; }
+  .track canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .panel .foot { margin-top:6px; color:#8e8e93; font-size:11.5px; }
+  .cap { max-width:520px; margin:22px auto 0; text-align:center; font-size:14.5px; line-height:1.5; color:#5f5f66; }
+
+  section { padding:72px 0 8px; }
+  .eyebrow { display:block; color:var(--red); font-weight:700; font-size:14px; letter-spacing:.08em; text-transform:uppercase; margin-bottom:10px; }
+  h2 { font-size:38px; letter-spacing:-.8px; line-height:1.15; color:var(--ink); margin-bottom:12px; }
+  .lede { font-size:20px; color:var(--muted); max-width:640px; margin-bottom:36px; }
+
+  .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:26px 24px 24px; }
+  .card svg { width:30px; height:30px; stroke:var(--red); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; margin-bottom:16px; }
+  .card h3 { font-size:19px; color:var(--ink); letter-spacing:-.2px; margin-bottom:6px; }
+  .card p { font-size:16.5px; color:var(--body); line-height:1.55; }
+
+  .shot { display:block; width:100%; height:auto; border-radius:16px; box-shadow:0 30px 70px rgba(90,10,35,.20), 0 3px 8px rgba(90,10,35,.10); }
+  .note { font-size:15px; color:var(--muted); margin-top:18px; }
+
+  .actions { list-style:none; display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; }
+  .actions li { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px 14px; font-size:16px; font-weight:600; color:var(--ink); line-height:1.3; }
+
+  .steps { counter-reset:step; display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; }
+  .step { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:26px 24px 24px; }
+  .step::before { counter-increment:step; content:counter(step); display:inline-block; width:34px; height:34px; line-height:34px; text-align:center; border-radius:50%; background:var(--red-soft); color:var(--red-dark); font-weight:700; margin-bottom:14px; }
+  .step h3 { font-size:19px; color:var(--ink); margin-bottom:6px; }
+  .step p { font-size:16.5px; line-height:1.55; }
+  .tips { margin-top:18px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:22px 26px; }
+  .tips header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+  .tips h3 { font-size:17px; color:var(--ink); }
+  .tips pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:14.5px; line-height:1.7; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-x:auto; margin-bottom:12px; }
+  .tips ul { list-style:none; }
+  .tips li { position:relative; padding:5px 0 5px 22px; font-size:16.5px; line-height:1.55; }
+  .tips li::before { content:""; position:absolute; left:4px; top:15px; width:7px; height:7px; border-radius:50%; background:var(--red); }
+  .copy { font:inherit; font-size:14px; font-weight:600; color:var(--red-dark); background:transparent; border:1.5px solid var(--line); border-radius:10px; padding:5px 14px; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+  .copy:hover { background:var(--red-soft); border-color:var(--red-soft); }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.88em; background:#fff; border:1px solid var(--line); border-radius:6px; padding:1px 6px; color:var(--ink); }
+
+  .faq details { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 22px; margin-bottom:10px; }
+  .faq summary { cursor:pointer; font-weight:600; color:var(--ink); font-size:17.5px; }
+  .faq details p { margin-top:10px; font-size:16.5px; }
+
+  .release { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:26px 28px; margin-bottom:14px; }
+  .release h3 { font-size:22px; color:var(--ink); letter-spacing:-.3px; margin-bottom:8px; }
+  .release ul { list-style:none; }
+  .release li { position:relative; padding:4px 0 4px 22px; font-size:16.5px; }
+  .release li::before { content:""; position:absolute; left:4px; top:14px; width:7px; height:7px; border-radius:50%; background:var(--red); }
+  .more { font-size:15px; color:var(--muted); margin-top:16px; }
+
+  footer { text-align:center; color:var(--muted); font-size:14px; padding:72px 24px 80px; line-height:2; }
+  footer img { width:40px; height:40px; display:block; margin:0 auto 6px; opacity:.9; }
+
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid var(--red); outline-offset:3px; border-radius:6px; }
+  ::selection { background:var(--red-soft); color:var(--ink); }
+
+  @media (max-width: 820px) {
+    .grid, .steps { grid-template-columns:repeat(2, 1fr); }
+    .actions { grid-template-columns:repeat(2, 1fr); }
   }
-  .mark { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; text-decoration: none; }
-  .mark svg { width: 34px; height: 16px; flex: none; }
-  .bar nav { display: flex; gap: clamp(12px, 2.4vw, 28px); font-size: 15px; }
-  .bar nav a { color: var(--quiet); text-decoration: none; padding: 6px 2px; }
-  .bar nav a:hover { color: var(--text); }
-
-  /* Opening: the flow itself */
-  .lede { padding: clamp(28px, 5.5vh, 64px) var(--gutter) clamp(24px, 4.4vh, 48px); }
-  .lede h1 { font-size: clamp(2.5rem, 6.4vw, 5.25rem); line-height: 0.98; letter-spacing: -0.038em; }
-  .lede p { margin-top: clamp(14px, 2vh, 22px); max-width: 54ch; font-size: clamp(1.05rem, 1.45vw, 1.28rem); line-height: 1.45; color: var(--quiet); }
-  .lede p strong { color: var(--text); font-weight: 500; }
-  .get { margin-top: clamp(18px, 2.6vh, 28px); display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-  .pill {
-    appearance: none; border: 0; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 9px;
-    min-height: 44px; padding: 0 20px; border-radius: 999px;
-    font-family: inherit; font-weight: 600; font-size: 16px; line-height: 1; text-decoration: none;
-    background: var(--text); color: #121213;
-    transition: transform 0.25s var(--ease), background 0.2s;
-  }
-  .pill:hover { background: #fff; transform: translateY(-1px); }
-  .pill:active { transform: translateY(0); }
-  .pill.second { background: var(--control); color: var(--text); }
-  .pill.second:hover { background: var(--control-hover); }
-  .needs { color: var(--quiet); font-size: 15px; }
-
-  .flow { background: var(--sunk); border-block: 1px solid var(--line); }
-  .stage {
-    position: relative;
-    display: grid; grid-template-columns: clamp(64px, 8vw, 112px) minmax(0, 1fr) clamp(64px, 8vw, 112px);
-    column-gap: clamp(8px, 1vw, 14px);
-    padding: clamp(18px, 3vh, 30px) var(--gutter);
-    height: clamp(250px, 40vh, 400px);
-  }
-  .stage { grid-template-rows: minmax(0, 1fr); }
-  .track { position: relative; min-width: 0; min-height: 0; }
-  .track canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .ends { position: relative; }
-  .node {
-    position: absolute; left: 0; right: 0;
-    display: grid; place-items: center; align-content: center; gap: 6px;
-    height: clamp(64px, 9vh, 88px); border-radius: 16px;
-    background: var(--raised);
-    transform: translateY(-50%);
-    transition: top 0.6s var(--ease);
-  }
-  .node svg { width: clamp(28px, 3vw, 38px); height: auto; }
-  .node b { font-weight: 600; font-size: clamp(12px, 1.1vw, 15px); color: var(--quiet); }
-  .readout {
-    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px clamp(16px, 3vw, 40px);
-    padding: 14px var(--gutter) 16px;
-    border-top: 1px solid var(--line);
-    font-size: 15px; color: var(--quiet);
-  }
-  .readout span { white-space: nowrap; }
-  .readout i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
-  .readout strong { color: var(--text); font-weight: 600; margin-left: 6px; }
-  .readout .source { margin-left: auto; white-space: normal; max-width: 60ch; text-align: right; }
-
-  /* The ledger */
-  .ledger { --split: 58%; background: linear-gradient(to right, var(--ground) var(--split), var(--sunk) var(--split)); }
-  .heads, .pair { display: grid; grid-template-columns: minmax(0, var(--split)) minmax(0, 1fr); }
-  .heads { position: sticky; top: 56px; z-index: 3; background: inherit; border-bottom: 1px solid var(--line); }
-  .heads h2 { font-size: clamp(1.15rem, 1.7vw, 1.5rem); padding: clamp(16px, 2.2vh, 22px) var(--gutter); }
-  .heads h2 + h2 { color: var(--quiet); padding-left: clamp(20px, 3vw, 48px); }
-  .pair { border-bottom: 1px solid var(--line); }
-  .does { padding: clamp(40px, 7vh, 84px) clamp(20px, 4vw, 64px) clamp(40px, 7vh, 84px) var(--gutter); }
-  .cant { padding: clamp(40px, 7vh, 84px) var(--gutter) clamp(40px, 7vh, 84px) clamp(20px, 3vw, 48px); color: var(--quiet); }
-  .does h3 { font-size: clamp(1.7rem, 3vw, 2.6rem); line-height: 1.06; letter-spacing: -0.03em; max-width: 18ch; }
-  .does p { margin-top: 16px; max-width: var(--measure); color: #d6d6da; }
-  .does p + p { margin-top: 12px; }
-  .cant h3 { font-size: clamp(1.08rem, 1.5vw, 1.3rem); line-height: 1.25; letter-spacing: -0.012em; color: var(--text); font-weight: 600; max-width: 26ch; }
-  .cant p { margin-top: 10px; max-width: 46ch; font-size: 16px; }
-  .cant h3 + p + h3 { margin-top: 30px; }
-  .proof { margin-top: 28px; }
-  .proof figcaption { margin-top: 12px; font-size: 14.5px; color: var(--quiet); max-width: var(--measure); }
-  .shot { border-radius: 18px; border: 1px solid var(--line); background: #1e1e1e; }
-  .shot.panel { width: min(340px, 100%); }
-  .shot.wide { width: min(820px, 100%); }
-  .legend { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 15px; color: var(--quiet); }
-  .legend i { display: inline-block; width: 26px; height: 9px; border-radius: 3px; margin-right: 9px; vertical-align: 1px; }
-
-  /* The charge bar, as the app draws it */
-  .limit { margin-top: 28px; max-width: 560px; }
-  .choices { display: flex; flex-wrap: wrap; gap: 8px; }
-  .choices button {
-    appearance: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 15px; line-height: 1;
-    min-height: 40px; padding: 0 16px; border-radius: 999px;
-    background: var(--control); color: var(--text);
-    transition: background 0.2s;
-  }
-  .choices button:hover { background: var(--control-hover); }
-  .choices button[aria-pressed="true"] { background: var(--text); color: #121213; }
-  .charge { position: relative; margin-top: 16px; height: 34px; border-radius: 10px; background: var(--control); overflow: hidden; }
-  .charge .fill { position: absolute; inset: 0 auto 0 0; width: 80%; background: var(--battery); border-radius: 10px; transition: width 0.7s var(--ease); }
-  .charge .at { position: absolute; left: 12px; top: 0; line-height: 34px; font-weight: 700; font-size: 16px; color: #fff; }
-  .limit p { margin-top: 12px; font-size: 15.5px; color: #d6d6da; min-height: 3em; }
-  .limit p.demo { margin-top: 2px; min-height: 0; font-size: 14.5px; color: var(--quiet); }
-
-  .actions { margin: 22px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 0 28px; max-width: 640px; }
-  .actions li { padding: 10px 0; border-bottom: 1px solid var(--line); font-weight: 500; }
-  .cost { margin: 26px 0 0; max-width: 560px; display: grid; gap: 14px; }
-  .cost div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: center; gap: 4px 14px; }
-  .cost dt { color: var(--quiet); font-size: 15px; }
-  .cost dd { margin: 0; display: grid; grid-template-columns: minmax(60px, 320px) 6.4em; align-items: center; gap: 12px; font-weight: 600; white-space: nowrap; }
-  .meter { height: 14px; border-radius: 5px; background: var(--control); overflow: hidden; }
-  .meter i { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: var(--text); }
-  .does p.small { margin-top: 12px; font-size: 14.5px; color: var(--quiet); }
-  .menubar { margin-top: 26px; display: inline-flex; align-items: center; gap: 16px; padding: 8px 16px; border-radius: 12px; background: #2a2a2c; }
-  .menubar img { height: 44px; width: auto; border-radius: 6px; }
-  .menubar span { font-weight: 600; font-size: 15px; color: var(--text); }
-
-  /* Install and notes */
-  .after { padding: clamp(56px, 10vh, 120px) var(--gutter); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(40px, 6vw, 96px); align-items: start; }
-  .after h2 { font-size: clamp(1.9rem, 3.4vw, 3rem); line-height: 1.04; letter-spacing: -0.032em; }
-  .after > section > p { margin-top: 16px; max-width: 56ch; color: #d6d6da; }
-  .cmd { margin: 24px 0 0; border-radius: 16px; background: var(--sunk); border: 1px solid var(--line); overflow: hidden; }
-  .cmd .top { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--line); font-size: 14.5px; color: var(--quiet); }
-  .cmd pre { margin: 0; padding: 16px 20px 20px; overflow-x: auto; line-height: 1.75; color: var(--text); font-size: 14.5px; }
-  .cmd button {
-    flex: none;
-    appearance: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 14px; line-height: 1;
-    min-height: 34px; padding: 0 14px; border-radius: 999px; background: var(--control); color: var(--text);
-    transition: background 0.2s;
-  }
-  .cmd button:hover { background: var(--control-hover); }
-  .steps { margin: 22px 0 0; padding: 0 0 0 1.25em; max-width: 56ch; color: #d6d6da; }
-  .steps li { padding-left: 6px; margin-top: 10px; }
-  .steps li::marker { color: var(--quiet); font-weight: 600; }
-  .notes h3 { margin-top: 34px; font-size: 1.12rem; letter-spacing: -0.01em; }
-  .notes h3:first-of-type { margin-top: 26px; }
-  .notes ul { margin: 10px 0 0; padding: 0 0 0 1.1em; max-width: 58ch; color: #d6d6da; }
-  .notes li { margin-top: 7px; }
-  .notes li::marker { color: #6f6f76; }
-
-  footer { padding: 28px var(--gutter) 44px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14.5px; display: flex; flex-wrap: wrap; gap: 8px 28px; justify-content: space-between; }
-  footer p { max-width: 70ch; }
-
-  @media (max-width: 860px) {
-    .bar nav a:first-child { display: none; }
-    .ledger { background: var(--ground); }
-    .heads { display: none; }
-    .pair { grid-template-columns: minmax(0, 1fr); }
-    .does { padding: 44px var(--gutter) 26px; }
-    .cant { padding: 22px var(--gutter) 40px; background: var(--sunk); border-top: 1px solid var(--line); }
-    .after { grid-template-columns: minmax(0, 1fr); }
-    .scroll { overflow-x: auto; border-radius: 18px; }
-    .scroll .shot.wide { width: 660px; max-width: none; }
-    .readout .source { margin-left: 0; text-align: left; }
+  @media (max-width: 560px) {
+    body { font-size:17px; }
+    h1 { font-size:44px; letter-spacing:-1px; }
+    .tag { font-size:21px; }
+    h2 { font-size:30px; }
+    .grid, .steps { grid-template-columns:1fr; }
+    section { padding:56px 0 8px; }
+    .tips { padding:20px 18px; }
+    .tips pre { font-size:13px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    .node, .charge .fill, .pill { transition: none; }
+    html { scroll-behavior:auto; }
+    .btn { transition:none; }
   }
 </style>
 </head>
 <body>
-<a class="skip" href="#ledger">Skip to what it does</a>
 
-<header class="bar">
-  <a class="mark" href="#top" aria-label="Battery Monitor, top of page">
-    <svg viewBox="0 0 34 16" aria-hidden="true"><rect x="0" y="0.5" width="29" height="15" rx="5" fill="#f3f3f4"/><rect x="30.6" y="5.2" width="2.2" height="5.6" rx="1.1" fill="#f3f3f4" opacity="0.55"/><path d="M16.2 2.6 10.4 8.9h3.7l-1.2 4.5 5.9-6.4H15l1.2-4.4z" fill="#19191b"/></svg>
-    Battery Monitor
-  </a>
-  <nav aria-label="On this page">
-    <a href="#ledger">Does and can't</a>
-    <a href="#install">Install</a>
-    <a href="#notes">Release notes</a>
-  </nav>
+<header class="hero">
+  <img class="icon" src="icon.png" alt="Battery Monitor icon">
+  <h1>Battery Monitor</h1>
+  <p class="tag">See where every watt goes.</p>
+  <p class="sub">A tiny menu bar app that shows power moving between your charger, your battery and your Mac, and sets the charge limit macOS already has. No helper tool, no admin password.</p>
+  <div class="cta">
+    <a class="btn" href="#install">Build it from source</a>
+    <a class="btn ghost" href="https://github.com/brendanrong/battery-monitor">View on GitHub</a>
+  </div>
+  <p class="req">Needs macOS 27 and Xcode &middot; Free &middot; No signed download</p>
 </header>
 
-<main id="top">
-  <section class="opening" aria-labelledby="h">
-    <div class="lede">
-      <h1 id="h">See where every watt goes.</h1>
-      <p>A macOS menu bar app that shows power moving between your charger, your battery and your Mac, and sets the charge limit macOS already has. <strong>No helper tool, no admin password.</strong></p>
-      <div class="get">
-        <a class="pill" href="#install">Build it from source</a>
-        <span class="needs">Four commands. Needs macOS 27 and Xcode.</span>
+<div class="shot-band">
+  <div class="stage">
+    <div class="panel" role="img" aria-label="The Battery Monitor panel: a charge limit menu, a Top Up button, a charge bar at 86 percent, the sentence Charging to 100%, and a power flow with a green stream into the battery and a wider red stream into the Mac">
+      <div class="row" aria-hidden="true">
+        <div class="pill">Limit <span>Off</span></div>
+        <div class="pill off">Top Up</div>
+        <div class="pill sq"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5.4" height="4.4" rx="1"/><rect x="9.1" y="2.5" width="5.4" height="4.4" rx="1"/><rect x="1.5" y="9.1" width="5.4" height="4.4" rx="1"/><rect x="9.1" y="9.1" width="5.4" height="4.4" rx="1"/></svg></div>
       </div>
-    </div>
-
-    <div class="flow">
-      <div class="stage" id="stage">
+      <div class="bar" aria-hidden="true"><i>86% <svg viewBox="0 0 9 13"><path d="M5.6 0 0 7.3h3.5L2.6 13 9 5.2H5.1z"/></svg></i></div>
+      <p class="says" aria-hidden="true">Charging to 100%.</p>
+      <div class="flow" aria-hidden="true">
         <div class="ends">
           <div class="node" id="n-adapter" style="top:50%">
-            <svg viewBox="0 0 38 24" aria-hidden="true"><path d="M3 12h9m0-6.5h9.5a6.5 6.5 0 0 1 0 13H12zM28 8.6h7M28 15.4h7" fill="none" stroke="#f5ad2e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 38 24"><path d="M3 12h9m0-6.5h9.5a6.5 6.5 0 0 1 0 13H12zM28 8.6h7M28 15.4h7" fill="none" stroke="#f5ad2e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <b id="w-adapter">70 W</b>
           </div>
         </div>
-        <div class="track"><canvas id="ribbons" role="img" aria-label="Power flowing from the adapter into the battery and the Mac"></canvas></div>
+        <div class="track"><canvas id="ribbons"></canvas></div>
         <div class="ends">
           <div class="node" id="n-battery" style="top:28%">
-            <svg viewBox="0 0 38 22" aria-hidden="true"><rect x="1.7" y="2.7" width="30" height="16.6" rx="5.4" fill="#40c275"/><rect x="33.6" y="7.6" width="2.6" height="6.8" rx="1.3" fill="#40c275"/><path d="M18.4 5.2 12 12h4.1l-1.4 4.9 6.5-6.9H17l1.4-4.8z" fill="#242426"/></svg>
+            <svg viewBox="0 0 38 22"><rect x="1.7" y="2.7" width="30" height="16.6" rx="5.4" fill="#40c275"/><rect x="33.6" y="7.6" width="2.6" height="6.8" rx="1.3" fill="#40c275"/><path d="M18.4 5.2 12 12h4.1l-1.4 4.9 6.5-6.9H17l1.4-4.8z" fill="#2e2e31"/></svg>
           </div>
           <div class="node" id="n-mac" style="top:72%">
-            <svg viewBox="0 0 38 24" aria-hidden="true"><path d="M7.5 5.2c0-1 .8-1.7 1.7-1.7h19.6c1 0 1.7.8 1.7 1.7v11.6h-23zM3 20.4h32" fill="none" stroke="#eb4554" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 38 24"><path d="M7.5 5.2c0-1 .8-1.7 1.7-1.7h19.6c1 0 1.7.8 1.7 1.7v11.6h-23zM3 20.4h32" fill="none" stroke="#eb4554" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
         </div>
       </div>
-      <div class="readout" aria-live="off">
-        <span><i style="background:var(--adapter)"></i>Adapter<strong id="r-adapter">70.0 W</strong></span>
-        <span><i style="background:var(--battery)"></i>Into the battery<strong id="r-battery">+20.1 W</strong></span>
-        <span><i style="background:var(--mac)"></i>Used by the Mac<strong id="r-mac">49.9 W</strong></span>
-        <span class="source">Replaying 150 seconds recorded from a MacBook Pro's power sensors on 15 December 2026, one reading a second.</span>
-      </div>
+      <p class="foot" aria-hidden="true">166 cycles &middot; 34.8 °C</p>
     </div>
-  </section>
+    <p class="cap">The panel, drawn here in HTML. The streams replay 150 seconds recorded from a MacBook Pro's power sensors on 15 December 2026, one reading a second. The charge shown is an example.</p>
+  </div>
+</div>
 
-  <section class="ledger" id="ledger" aria-label="What it does, and what it can't">
-    <div class="heads">
-      <h2>What it does</h2>
-      <h2>What it can't</h2>
-    </div>
+<div class="wrap">
 
-    <div class="pair">
-      <div class="does">
-        <h3>It shows the power moving, live.</h3>
-        <p>Click the battery in the menu bar and a small panel drops down. A stream's thickness is its watts, on a fixed scale where the full height is 90 W, so the same load always looks the same.</p>
-        <p>The figures come from the Mac's own power sensors and refresh every second while the panel is open. In the project's checks they matched the sensors to within 0.01 W.</p>
-        <div class="legend" aria-label="Colours">
-          <span><i style="background:var(--adapter)"></i>From the adapter</span>
-          <span><i style="background:var(--battery)"></i>Into the battery</span>
-          <span><i style="background:var(--mac)"></i>Into the Mac</span>
-        </div>
-        <figure class="proof">
-          <img class="shot panel" src="img/panel.png" width="680" height="612" alt="The panel: charge limit menu, Top Up button, a charge bar, one sentence saying what the battery is doing, and a green stream into the battery and a wider red stream into the Mac.">
-          <figcaption>The whole panel, drawn by the app: the limit, Top Up, the charge, one sentence, and the flow.</figcaption>
-        </figure>
+  <section id="features">
+    <span class="eyebrow">What it does</span>
+    <h2>Watch the power move.<br>Stop charging where you say.</h2>
+    <p class="lede">Click the battery in the menu bar and a small panel drops down: the limit, Top Up, the charge, one sentence, and the flow. Everything else stays in a window.</p>
+    <div class="grid">
+      <div class="card">
+        <svg viewBox="0 0 24 24"><path d="M3 7.5c7 0 7 3.5 18 3.5M3 14c7 0 7 3.5 18 3.5"/></svg>
+        <h3>Live power flow</h3>
+        <p>A stream's thickness is its watts, on a fixed scale where the full height is 90 W. The figures come from the Mac's own power sensors and refresh every second while the panel is open.</p>
       </div>
-      <div class="cant">
-        <h3>It can't split the Mac's share into chip and screen.</h3>
-        <p>macOS 27 returns zero from the chip's energy counters to an ordinary app, so the Mac gets one stream.</p>
-        <h3>It can't make macOS report charging any sooner.</h3>
-        <p>The charge and the word "charging" come from macOS, which can trail the flow by up to half a minute after you plug in or set a limit.</p>
+      <div class="card">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="16.5" height="10" rx="2.8"/><path d="M21.5 10.5v3M13.5 7v10"/></svg>
+        <h3>Charge limit</h3>
+        <p>Pick 80, 85, 90, 95 or 100 percent. The app sets the charge limit built into macOS, so nothing extra is installed and it never asks for your password.</p>
       </div>
-    </div>
-
-    <div class="pair">
-      <div class="does">
-        <h3>It stops charging where you say.</h3>
-        <p>Pick 80, 85, 90, 95 or 100 percent. The app sets the charge limit built into macOS, so nothing extra is installed and it never asks for your password. In the project's checks on 14 and 15 December 2026, charging stopped between 3 and 51 seconds after a limit was set.</p>
-        <div class="limit">
-          <div class="choices" role="group" aria-label="Try a charge limit">
-            <button type="button" aria-pressed="true" data-limit="80">80%</button>
-            <button type="button" aria-pressed="false" data-limit="85">85%</button>
-            <button type="button" aria-pressed="false" data-limit="90">90%</button>
-            <button type="button" aria-pressed="false" data-limit="95">95%</button>
-            <button type="button" aria-pressed="false" data-limit="100">Off</button>
-          </div>
-          <div class="charge" aria-hidden="true"><div class="fill" id="fill"></div><span class="at" id="at">80%</span></div>
-          <p id="says" aria-live="polite">Holding at your 80% limit. Your Mac is running on the adapter and the battery is resting.</p>
-          <p class="demo">A demonstration of the panel's wording. These buttons change nothing on your Mac.</p>
-        </div>
+      <div class="card">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg>
+        <h3>Top Up</h3>
+        <p>Lifts the limit for one charge, for the day you need a full battery. When you unplug, your limit returns without you doing anything.</p>
       </div>
-      <div class="cant">
-        <h3>It can't go below 80 percent.</h3>
-        <p>Nor drain the battery on command, calibrate it, or change the MagSafe light. On the Mac this was built on, the controls for those are missing or closed to an ordinary app, so the options are the five macOS offers.</p>
-        <h3>It can't promise the limit survives a macOS update.</h3>
-        <p>The limit is set through a private part of macOS. Apple can change it without notice.</p>
+      <div class="card">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+        <h3>Schedules</h3>
+        <p>Set a limit or start a Top Up at a time of day: daily, on weekdays or weekly. A time the app missed is caught up for 24 hours.</p>
       </div>
-    </div>
-
-    <div class="pair">
-      <div class="does">
-        <h3>It tops up to 100 percent once, then puts your limit back.</h3>
-        <p>Top Up lifts the limit for one charge, for the day you need a full battery. When you unplug, your limit returns without you doing anything.</p>
-        <p>A schedule can set a limit or start a Top Up at a time of day, daily, on weekdays or weekly. A time the app missed is caught up for 24 hours.</p>
+      <div class="card">
+        <svg viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="16.5" height="11" rx="3.2"/><path d="M21.5 10.5v3M11.6 9l-2.4 3.2h3.4L10.2 15"/></svg>
+        <h3>The charge in the battery</h3>
+        <p>The menu bar item is a battery shape with the charge inside it, and a bolt while charging. Settings can add battery power or temperature beside it.</p>
       </div>
-      <div class="cant">
-        <h3>It can't top up without power.</h3>
-        <p>Started on battery, a Top Up waits and begins when you plug in.</p>
-        <h3>It can't run a schedule while it is quit.</h3>
-        <p>Schedules run while the app is open in the menu bar.</p>
-      </div>
-    </div>
-
-    <div class="pair">
-      <div class="does">
-        <h3>It keeps the detail in a window.</h3>
-        <p>The dashboard has the flow at full width, graphs of charge, battery power and temperature over 24 hours, the battery's health as macOS reports it, cycles and voltage, the apps using the most power, with a Quit button beside the ones that are ordinary apps, and keep awake.</p>
-        <figure class="proof">
-          <div class="scroll"><img class="shot wide" src="img/dashboard-top.png" width="1640" height="830" loading="lazy" alt="The dashboard window: a sidebar with Dashboard, Schedule and Settings, a charging card with the charge bar, and a power flow card with the adapter, MacBook and battery figures above the streams."></div>
-          <figcaption>The top of the dashboard window, drawn by the app.</figcaption>
-        </figure>
-      </div>
-      <div class="cant">
-        <h3>It can't see every process.</h3>
-        <p>The list measures apps running under your own account. System processes and other accounts are out of reach without admin rights.</p>
-        <h3>It can't keep history for ever.</h3>
-        <p>One reading a minute, kept for seven days.</p>
-      </div>
-    </div>
-
-    <div class="pair">
-      <div class="does">
-        <h3>It gives Shortcuts eight actions.</h3>
-        <p>Use them in your own shortcuts and automations: a full charge before a flight, a limit when you dock, the Mac held awake for a long download.</p>
-        <ul class="actions">
-          <li>Set Charge Limit</li>
-          <li>Get Charge Limit</li>
-          <li>Top Up</li>
-          <li>Stop Top Up</li>
-          <li>Get Battery Percentage</li>
-          <li>Get Battery Temperature</li>
-          <li>Get Battery State</li>
-          <li>Keep Mac Awake</li>
-        </ul>
-      </div>
-      <div class="cant">
-        <h3>It can't yet show a shortcut that has been run end to end.</h3>
-        <p>The eight actions appear in the Shortcuts app. Running one from there has not been tested.</p>
-      </div>
-    </div>
-
-    <div class="pair">
-      <div class="does">
-        <h3>It costs next to nothing when closed.</h3>
+      <div class="card">
+        <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        <h3>Quiet when closed</h3>
         <p>The animation runs only while the panel or the window is showing. Closed, the app reads the battery every 10 seconds and draws nothing.</p>
-        <dl class="cost" aria-label="Share of one processor core">
-          <div><dt>Panel closed</dt><dd><span class="meter"><i style="width:2%"></i></span>about 0.2%</dd></div>
-          <div><dt>Panel open</dt><dd><span class="meter"><i style="width:62%"></i></span>about 6%</dd></div>
-        </dl>
-        <p class="small">Share of one processor core, on a scale that ends at 10%. The project's checks fail above 1% closed or 10% open. Measured on a MacBook Pro with an M5 Max on 15 December 2026: 0.2 to 0.3% closed across three runs of the checks. Open, 6.2% in the checks' own run and 6.3 to 9.2% in three measurements by hand.</p>
-        <div class="menubar">
-          <img src="img/icon-charging.png" width="380" height="200" loading="lazy" alt="The menu bar item: a battery shape with 92 and a bolt cut out of it.">
-          <span>The charge sits inside the battery.</span>
-        </div>
-      </div>
-      <div class="cant">
-        <h3>It can't be free while open.</h3>
-        <p>The flow redraws 24 times a second for as long as you are looking at it.</p>
-        <h3>It can't hold its place in a full menu bar.</h3>
-        <p>On a notched screen macOS hides the items that do not fit. Hold Command and drag the battery toward the clock to keep it in view.</p>
       </div>
     </div>
   </section>
 
-  <div class="after">
-    <section id="install" aria-labelledby="hi">
-      <h2 id="hi">Build it from source.</h2>
-      <p>There is no signed download. The app has been built and run on one Mac, a MacBook Pro with an M5 Max on macOS 27.2. Other Macs are untested.</p>
-      <div class="cmd">
-        <div class="top"><span>Xcode is required. xcodegen adds the Shortcuts actions.</span><button type="button" id="copy">Copy</button></div>
+  <section id="window">
+    <span class="eyebrow">The window</span>
+    <h2>The detail stays in a window.</h2>
+    <p class="lede">The flow at full width, graphs of charge, battery power and temperature over 24 hours, the battery's health as macOS reports it, cycles and voltage, the apps using the most power, and keep awake.</p>
+    <img class="shot" src="img/dashboard-top.png" width="1640" height="830" loading="lazy" alt="The dashboard window: a sidebar with Dashboard, Schedule and Settings, a charging card with the charge bar, and a power flow card with the adapter, MacBook and battery figures above the streams.">
+    <p class="note">The top of the dashboard window, drawn by the app. The list of apps has a Quit button beside the ones that are ordinary apps.</p>
+  </section>
+
+  <section id="shortcuts">
+    <span class="eyebrow">Shortcuts</span>
+    <h2>Eight actions for your own automations.</h2>
+    <p class="lede">A full charge before a flight, a limit when you dock, the Mac held awake for a long download.</p>
+    <ul class="actions">
+      <li>Set Charge Limit</li>
+      <li>Get Charge Limit</li>
+      <li>Top Up</li>
+      <li>Stop Top Up</li>
+      <li>Get Battery Percentage</li>
+      <li>Get Battery Temperature</li>
+      <li>Get Battery State</li>
+      <li>Keep Mac Awake</li>
+    </ul>
+    <p class="note">The eight actions appear in the Shortcuts app. Running one from there has not been tested.</p>
+  </section>
+
+  <section id="install">
+    <span class="eyebrow">Install</span>
+    <h2>Build it from source.</h2>
+    <p class="lede">There is no signed download. The app has been built and run on one Mac, a MacBook Pro with an M5 Max on macOS 27.2. Other Macs are untested.</p>
+    <div class="steps">
+      <div class="step">
+        <h3>Get the tools</h3>
+        <p>Xcode is required. <strong>xcodegen</strong>, from Homebrew, is what adds the Shortcuts actions.</p>
+      </div>
+      <div class="step">
+        <h3>Clone and build</h3>
+        <p>Clone the repository and run <code>Scripts/bundle</code>. The app is built into the <code>build</code> folder.</p>
+      </div>
+      <div class="step">
+        <h3>Open it</h3>
+        <p>The battery appears in the menu bar. Click it for the panel; right-click for the dashboard and Quit.</p>
+      </div>
+    </div>
+    <div class="tips">
+      <header><h3>The four commands</h3><button type="button" class="copy" id="copy">Copy</button></header>
 <pre id="commands">brew install xcodegen
 git clone https://github.com/brendanrong/battery-monitor.git
 cd battery-monitor &amp;&amp; Scripts/bundle
 open "build/Battery Monitor.app"</pre>
-      </div>
-      <ol class="steps">
-        <li>The battery appears in the menu bar. Click it for the panel; right-click for the dashboard and Quit.</li>
+      <ul>
         <li>Open Settings in the dashboard to start it at login and to add battery power or temperature beside the icon.</li>
         <li>To check a build against your own Mac, run <code>Scripts/verify</code>. It takes about five minutes and opens the panel and the window briefly.</li>
-      </ol>
-      <p>If the link above asks you to sign in, the repository has not been opened to the public yet.</p>
-    </section>
+      </ul>
+    </div>
+  </section>
 
-    <section class="notes" id="notes" aria-labelledby="hn">
-      <h2 id="hn">Release notes.</h2>
+  <section id="faq" class="faq">
+    <span class="eyebrow">Questions</span>
+    <h2>Good to know</h2>
+    <details>
+      <summary>Can it stop charging below 80 percent?</summary>
+      <p>No. Nor can it drain the battery on command, calibrate it, or change the MagSafe light. On the Mac this was built on, the controls for those are missing or closed to an ordinary app, so the options are the five macOS offers.</p>
+    </details>
+    <details>
+      <summary>How quickly does a limit take effect?</summary>
+      <p>In the project's checks on 14 and 15 December 2026, charging stopped between 3 and 57 seconds after a limit was set. The charge and the word "charging" come from macOS, which can trail the flow by up to half a minute after you plug in or set a limit.</p>
+    </details>
+    <details>
+      <summary>Will the limit survive a macOS update?</summary>
+      <p>It can't be promised. The limit is set through a private part of macOS, and Apple can change it without notice.</p>
+    </details>
+    <details>
+      <summary>What happens to a Top Up or a schedule when the Mac is unplugged or the app is quit?</summary>
+      <p>Started on battery, a Top Up waits and begins when you plug in. Schedules run only while the app is open in the menu bar.</p>
+    </details>
+    <details>
+      <summary>How much does it cost to run?</summary>
+      <p>Closed, between 0.1 and 0.3% of one processor core. With the panel open, about 7%: ten measurements on 15 December 2026, on a MacBook Pro with an M5 Max, ranged from 5.8 to 9.2%, because the flow redraws 24 times a second for as long as you are looking at it. The project's checks fail above 1% closed or 10% open.</p>
+    </details>
+    <details>
+      <summary>How accurate are the watts, and why is the Mac one stream?</summary>
+      <p>In the project's checks the figures matched the Mac's power sensors to within 0.01 W. The Mac gets one stream because macOS 27 returns zero from the chip's energy counters to an ordinary app, so its share can't be split into chip and screen.</p>
+    </details>
+    <details>
+      <summary>Which apps are in the list, and how much history is kept?</summary>
+      <p>The list measures apps running under your own account. System processes and other accounts are out of reach without admin rights. History is one reading a minute, kept for seven days.</p>
+    </details>
+    <details>
+      <summary>The battery vanished from my menu bar. Where did it go?</summary>
+      <p>On a notched screen macOS hides the items that do not fit. Hold Command and drag the battery toward the clock to keep it in view.</p>
+    </details>
+  </section>
+
+  <section id="changelog">
+    <span class="eyebrow">Changelog</span>
+    <h2>What's new</h2>
+    <article class="release">
       <h3><time datetime="2026-12-15">15 December 2026</time></h3>
       <ul>
         <li>Watt figures now come from the Mac's power sensors and refresh every second. They used to come from a copy macOS updates about every 40 seconds.</li>
         <li>The streams glide to new values inside the flow's own 24 frames a second, which brought the open panel back from 24% of one core to under a tenth.</li>
         <li>The menu bar item is a battery shape with the charge inside it, and a bolt while charging.</li>
         <li>The stream into the Mac is red. It was blue.</li>
+        <li>The totals beside the adapter and the Mac update at the same moment as the figures on the streams.</li>
         <li>The Get Battery State action reports "On battery while plugged in" when the battery is running the Mac on the adapter.</li>
         <li>The project's checks fail when the menu bar item is missing, and a run with skipped checks no longer counts as a pass.</li>
       </ul>
+    </article>
+    <article class="release">
       <h3><time datetime="2026-12-14">14 December 2026</time></h3>
       <ul>
         <li>With a limit below the current charge, macOS runs the Mac from the battery until the charge comes down. The panel now says so.</li>
         <li>A Top Up started on power and unplugged straight away ends as it should.</li>
       </ul>
+    </article>
+    <article class="release">
       <h3><time datetime="2026-12-13">13 December 2026</time></h3>
       <ul>
         <li>The animated power flow, the dashboard window, Top Up, schedules, keep awake and the list of apps using the most power.</li>
@@ -437,13 +340,16 @@ open "build/Battery Monitor.app"</pre>
         <li>The panel's views are dropped when it closes, so nothing animates while hidden.</li>
         <li>First build: a menu bar monitor that reads and sets the macOS charge limit.</li>
       </ul>
-    </section>
-  </div>
-</main>
+    </article>
+    <p class="more">Every change is in the <a href="https://github.com/brendanrong/battery-monitor/commits">commit history on GitHub</a>.</p>
+  </section>
+
+</div>
 
 <footer>
-  <p>Battery Monitor is a personal project. It is not affiliated with Apple, or with AlDente, the app that inspired it.</p>
-  <p><a href="https://github.com/brendanrong/battery-monitor">Source on GitHub</a></p>
+  <img src="icon.png" alt="">
+  Battery Monitor is a personal project. It is not affiliated with Apple, or with AlDente, the app that inspired it.<br>
+  <a href="https://github.com/brendanrong/battery-monitor">Source on GitHub</a> &middot; <a href="https://github.com/brendanrong/battery-monitor/issues">Report a problem</a>
 </footer>
 
 <script>
@@ -455,7 +361,7 @@ open "build/Battery Monitor.app"</pre>
   var ctx = canvas.getContext('2d');
   var still = window.matchMedia('(prefers-reduced-motion: reduce)');
   var el = function (id) { return document.getElementById(id); };
-  var nodes = { adapter: el('n-adapter'), battery: el('n-battery'), mac: el('n-mac') };
+  var nodes = { battery: el('n-battery'), mac: el('n-mac') };
   var FULL = 90;          // watts that the full drawing height stands for, as in the app
   var GREEN = [64, 194, 117], RED = [235, 69, 84];
   var size = { w: 0, h: 0 };
@@ -473,13 +379,11 @@ open "build/Battery Monitor.app"</pre>
     return { adapter: r[0], battery: r[1], mac: r[0] - r[1] };
   }
 
-  function watts(value, signed) {
-    return (signed && value >= 0 ? '+' : '') + value.toFixed(1).replace('-', '−') + ' W';
-  }
+  function watts(value) { return value.toFixed(1) + ' W'; }
 
   function ribbon(x0, x1, top0, top1, thick, rgb, p, moving) {
     if (thick < 0.5) return;
-    var mid = (x0 + x1) / 2, r = Math.min(5, thick / 2);
+    var mid = (x0 + x1) / 2, r = Math.min(4, thick / 2);
     ctx.beginPath();
     ctx.moveTo(x0 + r, top0);
     ctx.bezierCurveTo(mid, top0, mid, top1, x1 - r, top1);
@@ -498,7 +402,7 @@ open "build/Battery Monitor.app"</pre>
     ctx.fillStyle = base; ctx.fill();
     if (!moving) return;
     // One soft band of light drifting toward the destination.
-    var span = x1 - x0, band = Math.max(90, span * 0.16), c = x0 - band + (span + band * 2) * p;
+    var span = x1 - x0, band = Math.max(60, span * 0.16), c = x0 - band + (span + band * 2) * p;
     var light = ctx.createLinearGradient(c - band, 0, c + band, 0);
     light.addColorStop(0, 'rgba(255,255,255,0)');
     light.addColorStop(0.5, 'rgba(255,255,255,0.22)');
@@ -507,11 +411,11 @@ open "build/Battery Monitor.app"</pre>
   }
 
   function label(text, x, top, thick) {
-    var inside = thick >= 24;
-    ctx.font = '600 ' + (size.w < 520 ? 13 : 15) + 'px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+    var inside = thick >= 22;
+    ctx.font = '600 12.5px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = inside ? '#fff' : '#d6d6da';
-    ctx.fillText(text, x, inside ? top + thick / 2 : top - 11);
+    ctx.fillText(text, x, inside ? top + thick / 2 : top - 10);
   }
 
   function draw(now) {
@@ -525,12 +429,12 @@ open "build/Battery Monitor.app"</pre>
 
     var h = size.h, w = size.w, scale = (h * 0.8) / FULL;
     var tb = Math.max(0, shown.battery) * scale, tm = Math.max(0, shown.mac) * scale;
-    var gapIn = tb > 0.5 ? 3 : 0, gapOut = Math.max(18, h * 0.07);
+    var gapIn = tb > 0.5 ? 3 : 0, gapOut = Math.max(14, h * 0.07);
     var inTop = (h - (tb + tm + gapIn)) / 2;
     var outTop = (h - (tb + tm + gapOut)) / 2;
     var cb = outTop + tb / 2, cm = outTop + tb + gapOut + tm / 2;
     // Keep the two destination boxes from touching when both streams are thin.
-    var need = nodes.battery.offsetHeight + 10;
+    var need = nodes.battery.offsetHeight + 8;
     if (cm - cb < need) { var m = (cm + cb) / 2; cb = m - need / 2; cm = m + need / 2; }
 
     ctx.clearRect(0, 0, w, h);
@@ -544,9 +448,6 @@ open "build/Battery Monitor.app"</pre>
     nodes.battery.style.top = (cb / h * 100).toFixed(2) + '%';
     nodes.mac.style.top = (cm / h * 100).toFixed(2) + '%';
     el('w-adapter').textContent = Math.round(t.adapter) + ' W';
-    el('r-adapter').textContent = watts(t.adapter);
-    el('r-battery').textContent = watts(t.battery, true);
-    el('r-mac').textContent = watts(t.mac);
   }
 
   var lastFrame = 0;
@@ -566,23 +467,9 @@ open "build/Battery Monitor.app"</pre>
   document.addEventListener('visibilitychange', function () { if (!document.hidden) last = performance.now(); });
   start();
 
-  // The charge limit, in the app's own words.
-  var fill = el('fill'), at = el('at'), says = el('says');
-  document.querySelectorAll('.choices button').forEach(function (button) {
-    button.addEventListener('click', function () {
-      document.querySelectorAll('.choices button').forEach(function (b) { b.setAttribute('aria-pressed', String(b === button)); });
-      var limit = Number(button.dataset.limit);
-      fill.style.width = limit + '%';
-      at.textContent = limit + '%';
-      says.textContent = limit === 100
-        ? 'Fully charged. Your Mac is running on the adapter and the battery is resting.'
-        : 'Holding at your ' + limit + '% limit. Your Mac is running on the adapter and the battery is resting.';
-    });
-  });
-
   var copy = el('copy');
   copy.addEventListener('click', function () {
-    var text = el('commands').textContent.split('\n').filter(function (line) { return line && line.charAt(0) !== '#'; }).join('\n');
+    var text = el('commands').textContent.trim();
     var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1800); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, function () { copy.textContent = 'Select and copy'; });

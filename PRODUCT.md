@@ -27,7 +27,7 @@ The power flow is the centrepiece: stream thickness is watts on a fixed scale, o
 - A menu bar item (a battery shape with the charge inside it), a small panel that drops from it, and a dashboard window with graphs, specifications, the apps using the most power, schedules and settings.
 - Eight Shortcuts actions.
 - Installed by building from source with Xcode and `Scripts/bundle`. There is no signed download.
-- The source is in a private GitHub repository as of 2026-12-15.
+- The source is in a public GitHub repository, and the landing page is served from its `docs` folder by GitHub Pages, both since 2026-12-15. The page follows the look of the owner's other app pages (Radish, Plum).
 
 ## Capabilities and Constraints
 
@@ -36,7 +36,7 @@ The power flow is the centrepiece: stream thickness is watts on a fixed scale, o
 - Top Up charges to 100 percent once and puts the limit back when the Mac is unplugged.
 - Schedules can set a limit or start a Top Up at a time of day.
 - Readings: charge, health as macOS reports it, cycle count, temperature, adapter power, battery power, what the Mac is using.
-- Not decided by the owner: whether the repository becomes public, any licence, any version numbering beyond the 0.2.0 in the app's Info.plist.
+- Not decided by the owner: any licence, any version numbering beyond the 0.2.0 in the app's Info.plist.
 
 ## Evidence on Hand
 
