@@ -41,7 +41,7 @@ The app reaches the limit through the private PowerUI framework. A macOS update 
 
 Built with `Scripts/bundle`, the app carries these actions: Set Charge Limit, Get Charge Limit, Top Up, Stop Top Up, Get Battery Percentage, Get Battery Temperature, Get Battery State, Keep Mac Awake. They use the same code as the panel and the command line.
 
-They are checked by reading the action list from the built app. Nobody has yet confirmed them in the Shortcuts app itself.
+They are checked by reading the action list from the built app. The owner has seen all eight listed in the Shortcuts app. Nobody has yet run one from there.
 
 The build goes through Xcode's build system (using `xcodegen` and `project.yml`), because that is what writes the action list into the app. Without `xcodegen`, `Scripts/bundle` falls back to a plain package build with no Shortcuts actions.
 

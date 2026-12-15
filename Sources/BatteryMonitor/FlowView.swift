@@ -193,12 +193,13 @@ struct FlowRenderer {
             }
         }
 
+        // Totals beside a node are the real figures too, so they never trail the labels on the streams.
         drawNode(&context, box: adapterBox, symbol: "powerplug.fill", color: Self.adapterColor, shown: adapterShown,
-                 total: shown[0] > 0.5 && shown[1] > 0.5 ? watts[0] + watts[1] : nil)
+                 total: shown[0] > 0.5 && shown[1] > 0.5 ? labels.all[0] + labels.all[1] : nil)
         drawNode(&context, box: batterySourceBox, symbol: "battery.75percent", color: Self.batteryColor, shown: batterySourceShown, total: nil)
         drawNode(&context, box: batterySinkBox, symbol: "battery.100percent.bolt", color: Self.batteryColor, shown: batterySinkShown, total: nil)
         drawNode(&context, box: macBox, symbol: "laptopcomputer", color: Self.macColor, shown: macShown,
-                 total: shown[1] > 0.5 && shown[2] > 0.5 ? watts[1] + watts[2] : nil)
+                 total: shown[1] > 0.5 && shown[2] > 0.5 ? labels.all[1] + labels.all[2] : nil)
     }
 
     private func drawRibbon(

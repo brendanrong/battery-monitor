@@ -31,7 +31,7 @@ The power flow is the centrepiece: stream thickness is watts on a fixed scale, o
 
 ## Capabilities and Constraints
 
-- Charge limit options are the ones macOS offers: 80, 85, 90, 95 and 100 percent. No lower limits, no forced discharge, no calibration, no MagSafe light control: macOS 27 does not allow an app those.
+- Charge limit options are the ones macOS offers: 80, 85, 90, 95 and 100 percent. No lower limits, no forced discharge, no calibration, no MagSafe light control: on the Mac this was built on, the controls for those are missing or closed to an ordinary app.
 - The limit is set through a private macOS framework (PowerUI). Apple can change it without notice.
 - Top Up charges to 100 percent once and puts the limit back when the Mac is unplugged.
 - Schedules can set a limit or start a Top Up at a time of day.

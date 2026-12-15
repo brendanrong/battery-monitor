@@ -17,8 +17,9 @@ enum CLI {
                                          change a setting, for example: --setting menu-bar-power on
     BatteryMonitor --energy              print the apps using the most power over two seconds
     BatteryMonitor --snapshot <png> [--dashboard] [--dark]
-    BatteryMonitor --icon <png> <percent> [--charging] [--light]
                                          draw the panel or the dashboard to a PNG file
+    BatteryMonitor --icon <png> <percent> [--charging] [--light]
+                                         draw the menu bar icon to a PNG file
     BatteryMonitor --flow-frames <dir> [--fixtures <dir>]
                                          draw still frames of the power flow in each of its four states,
                                          from saved battery captures when a fixtures folder is given

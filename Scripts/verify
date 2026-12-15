@@ -118,6 +118,13 @@ def pixels(path):
     return rows if height < 0 else rows[::-1]
 
 
+def stream_colour(r, g, b):
+    """Names a stream's colour. Amber (the adapter's colour) has far more green than blue; the Mac's red has about the same of each."""
+    if r > g and r > b:
+        return "amber" if g - b > 50 else "red"
+    return "green" if g >= b else "blue"
+
+
 def stream_runs(path):
     """Coloured bands down one column of a flow frame, away from the labels: a list of (colour, thickness in pixels)."""
     rows = pixels(path)
@@ -127,7 +134,7 @@ def stream_runs(path):
         r, g, b = row[x]
         colour = None
         if max(r, g, b) - min(r, g, b) > 40:
-            colour = "red" if r > g and r > b else "green" if g >= b else "blue"
+            colour = stream_colour(r, g, b)
         if colour == current:
             length += 1
         else:
@@ -194,7 +201,7 @@ record("build", build.returncode == 0 and not noise, "release build, no warnings
 # 2. Unit tests
 tests = run(["swift", "test"])
 summary = re.findall(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)", tests.stdout + tests.stderr)
-record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 92,
+record("unit tests", tests.returncode == 0 and summary and summary[-1][1] == "passed" and int(summary[-1][0]) >= 100,
        f"{summary[-1][0]} tests {summary[-1][1]}" if summary else "no test summary found")
 
 # 3. App bundle
@@ -497,7 +504,7 @@ if BINARY.exists():
                 live = [e for e in log if e["event"] == "reading" and opened["t"] <= e["t"] <= shut_at]
                 steps = [round(b["t"] - a["t"], 2) for a, b in zip(live, live[1:])]
                 distinct = len({(round(e["adapterW"], 2), round(e["batteryW"], 2)) for e in live})
-                record("panel figures refresh every second", len(live) >= 6 and max(steps) <= 1.5,
+                record("panel figures refresh every second", len(live) >= 6 and max(steps) <= 1.5 and distinct >= 3,
                        f"{len(live)} readings in {shut_at - opened['t']:.1f} s with the panel open, longest wait {max(steps) if steps else 0} s, {distinct} different values")
                 run_samples = sensor_samples(run_sensor_file)
                 plugged_now = ioreg()["ExternalConnected"]
