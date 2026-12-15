@@ -73,7 +73,7 @@
     appearance: none; border: 0; cursor: pointer;
     display: inline-flex; align-items: center; gap: 9px;
     min-height: 44px; padding: 0 20px; border-radius: 999px;
-    font: 600 16px/1 inherit; font-family: inherit; text-decoration: none;
+    font-family: inherit; font-weight: 600; font-size: 16px; line-height: 1; text-decoration: none;
     background: var(--text); color: #121213;
     transition: transform 0.25s var(--ease), background 0.2s;
   }
@@ -143,7 +143,7 @@
   .limit { margin-top: 28px; max-width: 560px; }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; }
   .choices button {
-    appearance: none; border: 0; cursor: pointer; font: 600 15px/1 inherit; font-family: inherit;
+    appearance: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 15px; line-height: 1;
     min-height: 40px; padding: 0 16px; border-radius: 999px;
     background: var(--control); color: var(--text);
     transition: background 0.2s;
@@ -161,8 +161,8 @@
   .cost { margin: 26px 0 0; max-width: 560px; display: grid; gap: 14px; }
   .cost div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: center; gap: 4px 14px; }
   .cost dt { color: var(--quiet); font-size: 15px; }
-  .cost dd { margin: 0; display: flex; align-items: center; gap: 12px; font-weight: 600; white-space: nowrap; }
-  .meter { flex: 0 1 320px; min-width: 60px; height: 14px; border-radius: 5px; background: var(--control); overflow: hidden; }
+  .cost dd { margin: 0; display: grid; grid-template-columns: minmax(60px, 320px) 6.4em; align-items: center; gap: 12px; font-weight: 600; white-space: nowrap; }
+  .meter { height: 14px; border-radius: 5px; background: var(--control); overflow: hidden; }
   .meter i { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: var(--text); }
   .does p.small { margin-top: 12px; font-size: 14.5px; color: var(--quiet); }
   .menubar { margin-top: 26px; display: inline-flex; align-items: center; gap: 16px; padding: 8px 16px; border-radius: 12px; background: #2a2a2c; }
@@ -178,7 +178,7 @@
   .cmd pre { margin: 0; padding: 16px 20px 20px; overflow-x: auto; line-height: 1.75; color: var(--text); font-size: 14.5px; }
   .cmd button {
     flex: none;
-    appearance: none; border: 0; cursor: pointer; font: 600 14px/1 inherit; font-family: inherit;
+    appearance: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 14px; line-height: 1;
     min-height: 34px; padding: 0 14px; border-radius: 999px; background: var(--control); color: var(--text);
     transition: background 0.2s;
   }
@@ -419,7 +419,7 @@ open "build/Battery Monitor.app"</pre>
       <h3><time datetime="2026-12-15">15 December 2026</time></h3>
       <ul>
         <li>Watt figures now come from the Mac's power sensors and refresh every second. They used to come from a copy macOS updates about every 40 seconds.</li>
-        <li>The streams glide to new values inside the flow's own 24 frames a second, which brought the open panel back from about a quarter of one core to under a tenth.</li>
+        <li>The streams glide to new values inside the flow's own 24 frames a second, which brought the open panel back from 24% of one core to under a tenth.</li>
         <li>The menu bar item is a battery shape with the charge inside it, and a bolt while charging.</li>
         <li>The stream into the Mac is red. It was blue.</li>
         <li>The Get Battery State action reports "On battery while plugged in" when the battery is running the Mac on the adapter.</li>
